@@ -1,0 +1,16 @@
+# frozen_string_literal: true
+
+module ::SoraeManager
+  class Profile < ::ActiveRecord::Base
+    self.table_name = "sorae_manager_profiles"
+    belongs_to :pond, class_name: "::SoraeTournaments::Pond"
+    has_many :categories, class_name: "SoraeManager::Category"
+    has_many :products, class_name: "SoraeManager::Product"
+    has_many :plans, class_name: "SoraeManager::Plan"
+    has_many :customers, class_name: "SoraeManager::Customer"
+    has_many :bookings, class_name: "SoraeManager::Booking"
+    has_many :visits, class_name: "SoraeManager::Visit"
+    has_many :expenses, class_name: "SoraeManager::Expense"
+    has_many :events, class_name: "SoraeManager::Event"
+  end
+end

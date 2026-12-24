@@ -1,0 +1,4 @@
+en:
+  site_settings:
+    sorae_manager_enabled: "Enable SORAE pond management. Requires Sorae Live v0.1.26 (or a compatible version)."
+    sorae_manager_owner_group: "Exact internal Discourse group name allowed to access pond management. Membership is required even for admins."

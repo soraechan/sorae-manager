@@ -1,0 +1,16 @@
+# frozen_string_literal: true
+
+SoraeManager::Engine.routes.draw do
+  get "/" => "manager#index"
+  get "/list" => "manager#index", defaults: { format: :json }
+  get "/ponds/:id" => "manager#show", defaults: { format: :json }, constraints: { id: /\d+/ }
+  post "/ponds" => "manager#create_pond", defaults: { format: :json }
+  post "/ponds/:id/activate" => "manager#activate", defaults: { format: :json }, constraints: { id: /\d+/ }
+  post "/ponds/:id/command" => "manager#command", defaults: { format: :json }, constraints: { id: /\d+/ }
+  get "/ponds/:id/customers/:customer_id/history" => "manager#customer_history", defaults: { format: :json }, constraints: { id: /\d+/, customer_id: /\d+/ }
+  get "/ponds/:id/report" => "manager#report", defaults: { format: :json }, constraints: { id: /\d+/ }
+end
+
+Discourse::Application.routes.append do
+  mount ::SoraeManager::Engine, at: "/quan-ly-ho-cau"
+end

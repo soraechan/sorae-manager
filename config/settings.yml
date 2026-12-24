@@ -1,0 +1,6 @@
+plugins:
+  sorae_manager_enabled:
+    default: false
+    client: true
+  sorae_manager_owner_group:
+    default: "chu-ho-cau"

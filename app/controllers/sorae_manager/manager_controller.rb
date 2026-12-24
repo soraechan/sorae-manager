@@ -1,0 +1,172 @@
+# frozen_string_literal: true
+
+require "csv"
+require "securerandom"
+require_relative "../../../lib/sorae_manager/operations"
+require_relative "../../../lib/sorae_manager/presenter"
+
+module ::SoraeManager
+  class ManagerController < ::ApplicationController
+    requires_plugin PLUGIN_NAME
+    requires_login
+    before_action :privacy
+    before_action :authorize!
+    before_action :load_pond, only: [:show, :activate, :command, :report, :customer_history]
+
+    rescue_from RuleError do |e|
+      render json: { errors: [e.message] }, status: e.is_a?(Conflict) ? :conflict : :unprocessable_entity
+    end
+    rescue_from ActiveRecord::RecordNotFound do
+      render json: { errors: ["Không tìm thấy dữ liệu trong hồ của bạn."] }, status: :not_found
+    end
+    rescue_from ActiveRecord::RecordInvalid, ActiveRecord::RecordNotUnique do
+      render json: { errors: ["Dữ liệu không hợp lệ hoặc vừa được thay đổi. Hãy tải lại và kiểm tra."] }, status: :unprocessable_entity
+    end
+
+    def index
+      return render("default/empty") unless request.format.json? || request.xhr?
+      render json: { ponds: pond_rows }
+    end
+
+    def show
+      p = Profile.find_by(pond_id: @pond.id)
+      return render json: { pond: Presenter.pond_row(@pond), profile: nil } unless p
+      p.with_lock { authorize_pond!; render json: Presenter.new(p).state }
+    end
+
+    def create_pond
+      name = params[:name].is_a?(String) ? params[:name].strip : ""
+      address = params[:address].is_a?(String) ? params[:address].strip : ""
+      raise RuleError, "Nhập tên hồ (tối đa 140 ký tự) và địa chỉ (250 ký tự)." unless name.present? && name.length <= 140 && address.present? && address.length <= 250
+      pond = nil
+      current_user.with_lock do
+        authorize!
+        existing = owned_ponds.where("lower(name) = lower(?)", name).first
+        if existing
+          raise RuleError, "Tên hồ đã tồn tại. Chọn hồ có sẵn hoặc nhập tên cơ sở khác." unless existing.address == address
+          pond = existing
+        else
+          raise RuleError, "Đã đạt giới hạn 100 hồ." if owned_ponds.count >= 100
+          base = name.tr("đĐ","dD").parameterize.sub(/\Aho-cau-/, "")[0, 115].presence || "sorae"
+          slug = "ho-cau-#{base}-#{SecureRandom.hex(6)}"
+          pond = owned_ponds.create!(name: name, address: address, slug: slug)
+        end
+      end
+      render json: { ponds: pond_rows, pond_id: pond.id }, status: :created
+    end
+
+    def activate
+      profile = nil
+      @pond.with_lock do
+        authorize_pond!
+        profile = Profile.find_or_create_by!(pond_id: @pond.id)
+      end
+      profile.with_lock { authorize_pond!; render json: Presenter.new(profile).state }
+    end
+
+    def command
+      p = Profile.find_by!(pond_id: @pond.id)
+      operation = params[:operation].to_s
+      key = params[:request_key].to_s
+      raise RuleError, "Mã yêu cầu không hợp lệ." unless /\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/i.match?(key)
+      raw = params[:payload]
+      raise RuleError, "Dữ liệu không hợp lệ." unless raw.is_a?(String) && raw.bytesize <= 12_000
+      begin
+        payload = JSON.parse(raw)
+      rescue JSON::ParserError
+        raise RuleError, "Dữ liệu JSON không hợp lệ."
+      end
+      raise RuleError, "Dữ liệu không hợp lệ." unless payload.is_a?(Hash)
+      revision = params[:revision].to_s
+      raise RuleError, "Phiên bản dữ liệu không hợp lệ." unless /\A\d{1,15}\z/.match?(revision)
+      fingerprint = Digest::SHA256.hexdigest([operation, raw, revision].join("\0"))
+      # Serialize all changes for one pond, recheck group/ownership under lock.
+      p.with_lock do
+        authorize_pond!
+        previous = p.events.find_by(request_key: key)
+        if previous
+          raise Conflict, "Mã yêu cầu đã được dùng cho thao tác khác." unless previous.fingerprint == fingerprint && previous.actor_id == current_user.id
+        else
+          raise Conflict, "Dữ liệu đã thay đổi trên thiết bị khác. Tải lại rồi kiểm tra." unless p.revision == revision.to_i
+          result = Operations.new(p, current_user, payload).execute!(operation)
+          p.events.create!(actor_id: current_user.id, request_key: key, operation: operation, fingerprint: fingerprint, details: result)
+          p.update!(revision: p.revision + 1)
+        end
+        render json: Presenter.new(p).state
+      end
+    end
+
+    def report
+      p = Profile.find_by!(pond_id: @pond.id)
+      date = params[:day].presence || Time.current.in_time_zone(Presenter::ZONE).to_date.iso8601
+      raise RuleError, "Ngày báo cáo không hợp lệ." unless date.is_a?(String) && /\A\d{4}-\d{2}-\d{2}\z/.match?(date)
+      begin
+        day = Date.iso8601(date)
+      rescue Date::Error
+        raise RuleError, "Ngày báo cáo không hợp lệ."
+      end
+      raise RuleError, "Ngày báo cáo không hợp lệ." unless day.year.between?(2000, 2100)
+      pages = %i[page expense_page audit_page].map { |key| params[key].to_i.clamp(1, 100_000) }
+      p.with_lock do
+        authorize_pond!
+        presenter = Presenter.new(p)
+        if request.format.csv?
+          rows = presenter.export_rows(day)
+          csv = CSV.generate do |out|
+            rows.each { |row| out << row.map { |value| safe_csv_cell(value) } }
+          end
+          send_data "\uFEFF" + csv, filename: "sorae-thu-chi-#{@pond.id}-#{day.iso8601}.csv", type: "text/csv; charset=utf-8"
+        else
+          render json: presenter.report(day, *pages)
+        end
+      end
+    end
+
+    def customer_history
+      p = Profile.find_by!(pond_id: @pond.id)
+      page = params[:page].to_i.clamp(1, 100_000)
+      p.with_lock do
+        authorize_pond!
+        customer = p.customers.find(params[:customer_id])
+        render json: Presenter.new(p).customer_history(customer, page)
+      end
+    end
+
+    private
+
+    def safe_csv_cell(value)
+      return value unless value.is_a?(String)
+      # Spreadsheet formula injection protection; retain legitimate text.
+      value.match?(/\A[[:space:]]*[=+@-]/) || value.match?(/\A[\t\r\n]/) ? "'#{value}" : value
+    end
+
+    def privacy
+      response.headers["Cache-Control"] = "private, no-store"
+      response.headers["Referrer-Policy"] = "no-referrer"
+    end
+
+    def authorize!
+      raise Discourse::InvalidAccess unless ::SoraeManager.allowed?(current_user)
+      raise RuleError, "Cần cài SORAE TRỰC TIẾP v0.1.26 (hoặc bản tương thích) trước." unless ::SoraeManager.live_available?
+    end
+
+    def owned_ponds
+      ::SoraeTournaments::Pond.where(owner_id: current_user.id)
+    end
+
+    def pond_rows
+      ponds = owned_ponds.order(:name, :id).to_a
+      configured = Profile.where(pond_id: ponds.map(&:id)).pluck(:pond_id, :id).to_h
+      ponds.map { |pond| Presenter.pond_row(pond, configured[pond.id]) }
+    end
+
+    def load_pond
+      @pond = owned_ponds.find(params[:id])
+    end
+
+    def authorize_pond!
+      authorize!
+      raise Discourse::InvalidAccess unless owned_ponds.exists?(id: @pond.id)
+    end
+  end
+end

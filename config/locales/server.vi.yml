@@ -1,0 +1,4 @@
+vi:
+  site_settings:
+    sorae_manager_enabled: "Bật SORAE quản lý hồ câu. Cần SORAE TRỰC TIẾP v0.1.26 hoặc bản tương thích."
+    sorae_manager_owner_group: "Tên nội bộ nhóm được phép quản lý hồ câu (mặc định chu-ho-cau). Kể cả quản trị viên cũng phải thuộc nhóm."

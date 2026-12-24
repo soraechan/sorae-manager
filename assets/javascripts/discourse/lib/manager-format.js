@@ -1,0 +1,32 @@
+export const money = (v) => Number(v || 0).toLocaleString("vi-VN") + "đ";
+export const localDate = (date = new Date()) => {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Ho_Chi_Minh",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(date).map(p=>[p.type,p.value]));
+  return parts.year+"-"+parts.month+"-"+parts.day;
+};
+export const clock = (date) => date ? new Intl.DateTimeFormat("vi-VN", {
+  timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+}).format(new Date(date)) : "—";
+export const stamp = (date) => date ? new Intl.DateTimeFormat("vi-VN", {
+  timeZone: "Asia/Ho_Chi_Minh", day: "2-digit", month: "2-digit", year: "numeric",
+  hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+}).format(new Date(date)) : "—";
+export const minutesLeft = (end, now) => Math.ceil((new Date(end).getTime() - now) / 60000);
+export const formField = (name, label, type="text", options=null, extra={}) => ({name,label,type,options,...extra});
+export function seatRows(data, now) {
+  const visits = new Map(data.visits.map(v => [v.seat,v]));
+  const bookings = new Map(data.bookings.map(b => [b.seat,b]));
+  return Array.from({length:data.profile.seat_count}, (_,i) => {
+    const number=i+1, visit=visits.get(number), booking=bookings.get(number);
+    const left=visit?minutesLeft(visit.ends_at,now):null;
+    const state=visit?(left<=0?"late":left<=data.profile.warning_minutes?"ending":"occupied"):booking?"reserved":"free";
+    return {number, visit, booking, state, time:visit?(left>0?left+"p":"Hết ca"):booking?clock(booking.arrival_at):"",
+      label:"Ô "+number+" – "+({late:"Hết ca",ending:"Sắp hết ca",occupied:"Đang câu",reserved:"Đặt trước",free:"Trống"}[state])};
+  });
+}
+export function activeCatalog(data) {
+  const active=new Set(data.categories.filter(c=>c.active).map(c=>c.id));
+  return data.products.filter(p=>p.active&&active.has(p.category_id));
+}
+export function makeRequest(operation, payload, revision, key) {
+  return {operation, payload:JSON.stringify(payload), revision, request_key:key};
+}
