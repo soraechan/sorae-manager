@@ -2,7 +2,7 @@
 
 # name: sorae-manager
 # about: SORAE Quản lý hồ câu – vận hành, dịch vụ, khách quen và thanh toán
-# version: 0.1.0
+# version: 0.1.1
 # authors: Sorae.vn
 
 enabled_site_setting :sorae_manager_enabled

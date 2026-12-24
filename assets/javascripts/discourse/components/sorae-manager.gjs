@@ -28,6 +28,8 @@ export default class SoraeManager extends Component {
   @tracked tab="seats";
   @tracked selected=1;
   @tracked form=null;
+  // New identity only when the user opens a form, never while typing.
+  formSequence=0;
   @tracked draft={};
   @tracked error="";
   @tracked notice="";
@@ -133,7 +135,7 @@ export default class SoraeManager extends Component {
       case "add_expense":rows=[name("Nội dung chi"),number("amount","Số tiền (đ)",1,1000000000),note()];break;
       default:rows=[reason];
     }
-    return rows.map(r=>({...r,value:this.draft[r.name]??"",isCheckbox:r.type==="checkbox",isSelect:r.type==="select",isTextarea:r.type==="textarea",options:(r.options||[]).map(o=>({...o,selected:String(this.draft[r.name]??"")===String(o.value)}))}));
+    return rows.map(r=>({...r,key:f.key+":"+r.name,value:this.draft[r.name]??"",isCheckbox:r.type==="checkbox",isSelect:r.type==="select",isTextarea:r.type==="textarea",options:(r.options||[]).map(o=>({...o,selected:String(this.draft[r.name]??"")===String(o.value)}))}));
   }
 
   setError(e){this.error=e?.jqXHR?.responseJSON?.errors?.join(" · ")||e?.responseJSON?.errors?.join(" · ")||e?.message||"Không thực hiện được. Kiểm tra kết nối và quyền truy cập.";}
@@ -196,7 +198,7 @@ export default class SoraeManager extends Component {
     if(this.form&&!window.confirm("Bỏ nội dung đang nhập?"))return;
     this.reset();
     const current=this.visit, b=this.booking;
-    const form={op};
+    const form={op,key:++this.formSequence};
     let d={};
     switch(op){
       case "new_pond":d={name:"",address:""};break;
@@ -223,7 +225,14 @@ export default class SoraeManager extends Component {
     this.draft=d;this.form=form;
     requestAnimationFrame(()=>document.querySelector(".sm-form")?.scrollIntoView({block:"start",behavior:"smooth"}));
   }
-  @action changeField(key,e){this.draft={...this.draft,[key]:e.target.type==="checkbox"?e.target.checked:e.target.value};}
+  @action changeField(key,e){
+    // Keep the native input node/caret and do not invalidate tracked state for
+    // unchanged input (composition and duplicate events can emit the same value).
+    if(this.locked||!this.form)return;
+    const value=e.target.type==="checkbox"?e.target.checked:e.target.value;
+    if(this.draft[key]===value)return;
+    this.draft={...this.draft,[key]:value};
+  }
   @action closeForm(){if(!this.locked)this.reset();}
   @action async save(e){
     e.preventDefault();if(this.locked||!this.form)return;
@@ -273,7 +282,7 @@ export default class SoraeManager extends Component {
         <label class="sm-grow">Hồ đang quản lý
           <select value={{this.pondId}} disabled={{this.locked}} {{on "change" this.choosePond}}>
             <option value="">— Chọn hồ câu —</option>
-            {{#each this.pondOptions as |p|}}<option value={{p.id}} selected={{p.selected}}>{{p.name}}</option>{{/each}}
+            {{#each this.pondOptions key="id" as |p|}}<option value={{p.id}} selected={{p.selected}}>{{p.name}}</option>{{/each}}
           </select>
         </label>
         <button type="button" class="btn btn-primary" disabled={{this.locked}} {{on "click" (fn this.openForm "new_pond" null)}}>+ Hồ mới</button>
@@ -289,19 +298,19 @@ export default class SoraeManager extends Component {
           {{#if this.showCheckout}}<div class="sm-checkout">Phải thu: <strong>{{this.checkoutTotal}}</strong></div>{{/if}}
           <fieldset disabled={{this.locked}}>
             {{#if this.showPicker}}<label>{{if this.productPicker "Tìm sản phẩm" "Tìm khách quen"}}<input type="search" value={{this.pickerQuery}} {{on "input" this.searchPicker}} /></label>{{/if}}
-            {{#each this.fields as |f|}}
+            {{#each this.fields key="key" as |f|}}
               {{#if f.isCheckbox}}
-                <label class="sm-check"><input type="checkbox" checked={{f.value}} {{on "change" (fn this.changeField f.name)}} />{{f.label}}</label>
+                <label class="sm-check"><input type="checkbox" data-sm-field={{f.name}} checked={{f.value}} {{on "change" (fn this.changeField f.name)}} />{{f.label}}</label>
               {{else}}
                 <label>{{f.label}}
                   {{#if f.isSelect}}
-                    <select required={{f.required}} value={{f.value}} {{on "change" (fn this.changeField f.name)}}>
-                      {{#each f.options as |o|}}<option value={{o.value}} selected={{o.selected}}>{{o.label}}</option>{{/each}}
+                    <select data-sm-field={{f.name}} required={{f.required}} value={{f.value}} {{on "change" (fn this.changeField f.name)}}>
+                      {{#each f.options key="value" as |o|}}<option value={{o.value}} selected={{o.selected}}>{{o.label}}</option>{{/each}}
                     </select>
                   {{else if f.isTextarea}}
-                    <textarea rows="2" maxlength={{f.max}} value={{f.value}} {{on "input" (fn this.changeField f.name)}}></textarea>
+                    <textarea data-sm-field={{f.name}} rows="2" maxlength={{f.max}} value={{f.value}} {{on "input" (fn this.changeField f.name)}}></textarea>
                   {{else}}
-                    <input type={{f.type}} value={{f.value}} required={{f.required}} min={{f.min}} max={{f.max}} maxlength={{f.max}} step="1" {{on "input" (fn this.changeField f.name)}} />
+                    <input data-sm-field={{f.name}} type={{f.type}} value={{f.value}} required={{f.required}} min={{f.min}} max={{f.max}} maxlength={{f.max}} step="1" {{on "input" (fn this.changeField f.name)}} />
                   {{/if}}
                 </label>
               {{/if}}
@@ -320,7 +329,7 @@ export default class SoraeManager extends Component {
             <div><span>Sắp / đã hết ca</span><strong>{{this.ending}} ô</strong></div>
           </div>
           <nav class="sm-nav" aria-label="Phân hệ">
-            {{#each this.nav as |t|}}<button type="button" class="btn {{if t.active 'sm-active'}}" aria-pressed={{t.active}} disabled={{this.locked}} {{on "click" (fn this.changeTab t.value)}}>{{t.label}}</button>{{/each}}
+            {{#each this.nav key="value" as |t|}}<button type="button" class="btn {{if t.active 'sm-active'}}" aria-pressed={{t.active}} disabled={{this.locked}} {{on "click" (fn this.changeTab t.value)}}>{{t.label}}</button>{{/each}}
           </nav>
           {{#if this.activeEvents.length}}<div class="sm-alert">Hồ có chương trình SORAE TRỰC TIẾP đang chạy/chờ tổng kết. Ô câu hằng ngày không tự đồng bộ với ô giải đấu. Kiểm tra trước khi nhận khách.</div>{{/if}}
           {{#if this.showSeats}}
@@ -329,7 +338,7 @@ export default class SoraeManager extends Component {
                 <div class="sm-title"><h2>Sơ đồ ô câu</h2><span>{{this.bookingCount}} đặt trước</span></div>
                 <div class="sm-legend"><span class="sm-free">Trống</span><span class="sm-occupied">Đang câu</span><span class="sm-ending">Sắp hết</span><span class="sm-late">Hết ca</span><span class="sm-reserved">Đặt trước</span></div>
                 <div class="sm-seats">
-                  {{#each this.seats as |s|}}
+                  {{#each this.seats key="number" as |s|}}
                     <button class={{s.css}} type="button" title={{s.label}} aria-label={{s.label}} aria-pressed={{s.selected}} disabled={{this.locked}}
                       {{on "click" (fn this.selectSeat s.number)}}><strong>{{s.number}}</strong>{{#if s.time}}<small>{{s.time}}</small>{{/if}}</button>
                   {{/each}}
@@ -347,7 +356,7 @@ export default class SoraeManager extends Component {
                     {{#if this.moveChoices.length}}<button type="button" class="btn" disabled={{this.locked}} {{on "click" (fn this.openForm "move" null)}}>Đổi ô</button>{{/if}}
                   </div>
                   <div class="sm-bill">
-                    {{#each this.visibleLines as |l|}}
+                    {{#each this.visibleLines key="id" as |l|}}
                       <div class="sm-row {{if l.voided_at 'sm-void'}}"><div><strong>{{l.name}}</strong><small>{{l.quantity}} × {{l.unitLabel}} / {{l.unit}}{{#if l.voided_at}} · Đã hủy: {{l.void_reason}}{{/if}}</small></div><b>{{l.total}}</b>{{#if l.canVoid}}<button type="button" class="btn btn-small" disabled={{this.locked}} {{on "click" (fn this.openForm "void_line" l)}}>Hủy</button>{{/if}}</div>
                     {{/each}}
                     <div class="sm-row"><span>Tiền ca</span><b>{{this.fee}}</b></div><div class="sm-row"><span>Dịch vụ</span><b>{{this.service}}</b></div>
@@ -356,7 +365,7 @@ export default class SoraeManager extends Component {
                     <button type="button" class="btn sm-full" disabled={{this.locked}} {{on "click" (fn this.openForm "cancel_visit" null)}}>Hủy lượt chưa thu</button>
                   </div>
                   {{#if this.visibleCatches.length}}
-                    <details><summary>Lịch sử cá lên</summary>{{#each this.visibleCatches as |r|}}<div class="sm-row {{if r.voided_at 'sm-void'}}"><span>{{r.label}} {{r.species}}</span>{{#unless r.voided_at}}<button type="button" class="btn btn-small" disabled={{this.locked}} {{on "click" (fn this.openForm "void_catch" r)}}>Hủy</button>{{/unless}}</div>{{/each}}</details>
+                    <details><summary>Lịch sử cá lên</summary>{{#each this.visibleCatches key="id" as |r|}}<div class="sm-row {{if r.voided_at 'sm-void'}}"><span>{{r.label}} {{r.species}}</span>{{#unless r.voided_at}}<button type="button" class="btn btn-small" disabled={{this.locked}} {{on "click" (fn this.openForm "void_catch" r)}}>Hủy</button>{{/unless}}</div>{{/each}}</details>
                   {{/if}}
                 {{else}}
                   {{#if this.booking}}<p><strong>{{this.booking.guest_name}}</strong> · {{this.bookingTime}}</p><p>{{this.booking.note}}</p>{{/if}}
@@ -375,45 +384,45 @@ export default class SoraeManager extends Component {
                 {{#if this.data.categories.length}}<button type="button" class="btn btn-primary" disabled={{this.locked}} {{on "click" (fn this.openForm "save_product" null)}}>+ Dịch vụ</button>{{/if}}
                 <input class="sm-grow" placeholder="Tìm dịch vụ" aria-label="Tìm dịch vụ" value={{this.query}} {{on "input" this.searchProducts}} />
               </div>
-              {{#each this.catalog as |c|}}
+              {{#each this.catalog key="id" as |c|}}
                 <div class="sm-section-title"><strong>{{c.name}} {{unless c.active "· Ngừng bán"}}</strong><button type="button" class="btn btn-small" disabled={{this.locked}} {{on "click" (fn this.openForm "save_category" c)}}>Sửa nhóm</button></div>
-                {{#each c.products as |p|}}<div class="sm-row"><div><strong>{{p.name}}</strong><small>{{p.unit}} {{unless p.active "· Ngừng bán"}}</small></div><b>{{p.priceLabel}}</b><button type="button" class="btn btn-small" disabled={{this.locked}} {{on "click" (fn this.openForm "save_product" p)}}>Sửa</button></div>{{else}}<p class="sm-muted">Chưa có dịch vụ phù hợp.</p>{{/each}}
+                {{#each c.products key="id" as |p|}}<div class="sm-row"><div><strong>{{p.name}}</strong><small>{{p.unit}} {{unless p.active "· Ngừng bán"}}</small></div><b>{{p.priceLabel}}</b><button type="button" class="btn btn-small" disabled={{this.locked}} {{on "click" (fn this.openForm "save_product" p)}}>Sửa</button></div>{{else}}<p class="sm-muted">Chưa có dịch vụ phù hợp.</p>{{/each}}
               {{else}}<p>Tạo nhóm đầu tiên (ví dụ Nước uống, Đồ ăn, Mồi câu), rồi thêm sản phẩm và đơn giá.</p>{{/each}}
             </section>
           {{else if this.showCustomers}}
             <section class="sm-panel">
               <div class="sm-title"><h2>Khách quen / thân thiết</h2><button type="button" class="btn btn-primary" disabled={{this.locked}} {{on "click" (fn this.openForm "save_customer" null)}}>+ Khách</button></div>
               {{#if this.history}}<div class="sm-receipt"><div class="sm-title"><h3>Lịch sử · {{this.history.customer.name}}</h3><button type="button" class="btn btn-small" {{on "click" this.closeHistory}}>Đóng</button></div>
-                {{#each this.historyRows as |v|}}<div class="sm-row"><div><strong>Ô {{v.seat}} · {{v.statusLabel}}</strong><small>{{v.time}}</small></div><b>{{v.amountLabel}}</b></div>{{else}}<p>Chưa có lượt câu.</p>{{/each}}
+                {{#each this.historyRows key="id" as |v|}}<div class="sm-row"><div><strong>Ô {{v.seat}} · {{v.statusLabel}}</strong><small>{{v.time}}</small></div><b>{{v.amountLabel}}</b></div>{{else}}<p>Chưa có lượt câu.</p>{{/each}}
                 <div class="sm-pager">{{#if this.historyPrev}}<button type="button" class="btn" disabled={{this.locked}} {{on "click" (fn this.pageHistory -1)}}>Trước</button>{{/if}}<span>Trang {{this.history.page}} · {{this.history.total}} lượt</span>{{#if this.historyNext}}<button type="button" class="btn" disabled={{this.locked}} {{on "click" (fn this.pageHistory 1)}}>Sau</button>{{/if}}</div></div>{{/if}}
               <input placeholder="Tìm tên, điện thoại, nhóm" aria-label="Tìm khách" value={{this.customerQuery}} {{on "input" this.searchCustomers}} />
-              {{#each this.customers as |c|}}<div class="sm-row sm-customer"><div><strong>{{c.name}}</strong><small>{{c.phone}} · {{c.tier}} {{unless c.active "· Ngừng sử dụng"}}</small><small>{{c.visits}} lượt đã thanh toán · {{c.spentLabel}} · Lần cuối: {{c.lastLabel}}</small><p>{{c.note}}</p></div><button type="button" class="btn btn-small" disabled={{this.locked}} {{on "click" (fn this.openHistory c.id 1)}}>Lịch sử</button><button type="button" class="btn btn-small" disabled={{this.locked}} {{on "click" (fn this.openForm "save_customer" c)}}>Sửa</button></div>{{else}}<p>Chưa có khách phù hợp. Thêm khách quen để chọn khi nhận hoặc đặt ô; khách lẻ không cần nhập tên.</p>{{/each}}
+              {{#each this.customers key="id" as |c|}}<div class="sm-row sm-customer"><div><strong>{{c.name}}</strong><small>{{c.phone}} · {{c.tier}} {{unless c.active "· Ngừng sử dụng"}}</small><small>{{c.visits}} lượt đã thanh toán · {{c.spentLabel}} · Lần cuối: {{c.lastLabel}}</small><p>{{c.note}}</p></div><button type="button" class="btn btn-small" disabled={{this.locked}} {{on "click" (fn this.openHistory c.id 1)}}>Lịch sử</button><button type="button" class="btn btn-small" disabled={{this.locked}} {{on "click" (fn this.openForm "save_customer" c)}}>Sửa</button></div>{{else}}<p>Chưa có khách phù hợp. Thêm khách quen để chọn khi nhận hoặc đặt ô; khách lẻ không cần nhập tên.</p>{{/each}}
             </section>
           {{else if this.showReports}}
             <section class="sm-panel"><div class="sm-title"><h2>Thu chi theo ngày</h2><button type="button" class="btn btn-primary" disabled={{this.locked}} {{on "click" (fn this.openForm "add_expense" null)}}>+ Ghi chi hôm nay</button></div>
               <div class="sm-toolbar"><input type="date" aria-label="Ngày báo cáo" value={{this.day}} {{on "input" this.changeDay}} /><button type="button" class="btn" disabled={{this.locked}} {{on "click" this.loadReport}}>Xem báo cáo</button></div>
               {{#if this.report}}
                 <a class="btn" href={{this.csvPath}} download>Xuất CSV cho Excel</a><p class="sm-muted">Ngày {{this.report.summary.date}} · giờ Việt Nam · chỉ tính tiền đã thu và khoản chi đã ghi, không phải lợi nhuận kế toán.</p>
-                <div class="sm-report-grid">{{#each this.reportSummary as |r|}}<div><span>{{r.label}}</span><strong>{{r.value}}</strong></div>{{/each}}</div>
+                <div class="sm-report-grid">{{#each this.reportSummary key="label" as |r|}}<div><span>{{r.label}}</span><strong>{{r.value}}</strong></div>{{/each}}</div>
                 <h3>Hóa đơn / lượt đã đóng ({{this.report.total}})</h3>
-                {{#each this.receipts as |r|}}<div class="sm-row"><div><strong>#{{r.id}} · Ô {{r.seat}} · {{if r.guest_name r.guest_name "Khách lẻ"}}</strong><small>{{r.time}} · {{if r.cancelled "Đã hủy" r.methodLabel}}</small></div><b>{{r.paidLabel}}</b><button type="button" class="btn btn-small" {{on "click" (fn this.toggleReceipt r.id)}}>Chi tiết</button></div>
-                  {{#if r.opened}}<div class="sm-receipt"><p>Trước giảm: {{r.subtotalLabel}} · Giảm: {{r.discountLabel}}</p>{{#if r.payment_note}}<p>{{r.payment_note}}</p>{{/if}}{{#each r.lineRows as |l|}}<div class="sm-row {{if l.voided_at 'sm-void'}}"><span>{{l.quantity}} × {{l.name}}</span><b>{{l.total}}</b></div>{{/each}}</div>{{/if}}
+                {{#each this.receipts key="id" as |r|}}<div class="sm-row"><div><strong>#{{r.id}} · Ô {{r.seat}} · {{if r.guest_name r.guest_name "Khách lẻ"}}</strong><small>{{r.time}} · {{if r.cancelled "Đã hủy" r.methodLabel}}</small></div><b>{{r.paidLabel}}</b><button type="button" class="btn btn-small" {{on "click" (fn this.toggleReceipt r.id)}}>Chi tiết</button></div>
+                  {{#if r.opened}}<div class="sm-receipt"><p>Trước giảm: {{r.subtotalLabel}} · Giảm: {{r.discountLabel}}</p>{{#if r.payment_note}}<p>{{r.payment_note}}</p>{{/if}}{{#each r.lineRows key="id" as |l|}}<div class="sm-row {{if l.voided_at 'sm-void'}}"><span>{{l.quantity}} × {{l.name}}</span><b>{{l.total}}</b></div>{{/each}}</div>{{/if}}
                 {{else}}<p>Chưa có hóa đơn ngày này.</p>{{/each}}
                 <div class="sm-pager">{{#if this.receiptPrev}}<button type="button" class="btn" disabled={{this.locked}} {{on "click" (fn this.paginate "receipt" -1)}}>Trước</button>{{/if}}<span>Trang {{this.report.page}}</span>{{#if this.receiptNext}}<button type="button" class="btn" disabled={{this.locked}} {{on "click" (fn this.paginate "receipt" 1)}}>Sau</button>{{/if}}</div>
-                <h3>Chi phí ({{this.report.expense_total}})</h3>{{#each this.expenses as |r|}}<div class="sm-row {{if r.voided_at 'sm-void'}}"><div><strong>{{r.name}}</strong><small>{{r.time}} · {{r.note}}</small></div><b>{{r.amountLabel}}</b>{{#unless r.voided_at}}<button type="button" class="btn btn-small" disabled={{this.locked}} {{on "click" (fn this.openForm "void_expense" r)}}>Hủy</button>{{/unless}}</div>{{else}}<p>Chưa ghi chi phí.</p>{{/each}}
+                <h3>Chi phí ({{this.report.expense_total}})</h3>{{#each this.expenses key="id" as |r|}}<div class="sm-row {{if r.voided_at 'sm-void'}}"><div><strong>{{r.name}}</strong><small>{{r.time}} · {{r.note}}</small></div><b>{{r.amountLabel}}</b>{{#unless r.voided_at}}<button type="button" class="btn btn-small" disabled={{this.locked}} {{on "click" (fn this.openForm "void_expense" r)}}>Hủy</button>{{/unless}}</div>{{else}}<p>Chưa ghi chi phí.</p>{{/each}}
                 <div class="sm-pager">{{#if this.expensePrev}}<button type="button" class="btn" disabled={{this.locked}} {{on "click" (fn this.paginate "expense" -1)}}>Trước</button>{{/if}}<span>Trang {{this.report.expense_page}}</span>{{#if this.expenseNext}}<button type="button" class="btn" disabled={{this.locked}} {{on "click" (fn this.paginate "expense" 1)}}>Sau</button>{{/if}}</div>
-                <details><summary>Nhật ký thao tác ({{this.report.audit_total}})</summary>{{#each this.audit as |r|}}<div class="sm-row"><div><strong>{{r.label}}</strong><small>{{r.time}} · Tài khoản ID {{r.actor_id}}</small><small>{{r.detail}}</small></div></div>{{/each}}<div class="sm-pager">{{#if this.auditPrev}}<button type="button" class="btn" disabled={{this.locked}} {{on "click" (fn this.paginate "audit" -1)}}>Trước</button>{{/if}}<span>Trang {{this.report.audit_page}}</span>{{#if this.auditNext}}<button type="button" class="btn" disabled={{this.locked}} {{on "click" (fn this.paginate "audit" 1)}}>Sau</button>{{/if}}</div></details>
+                <details><summary>Nhật ký thao tác ({{this.report.audit_total}})</summary>{{#each this.audit key="id" as |r|}}<div class="sm-row"><div><strong>{{r.label}}</strong><small>{{r.time}} · Tài khoản ID {{r.actor_id}}</small><small>{{r.detail}}</small></div></div>{{/each}}<div class="sm-pager">{{#if this.auditPrev}}<button type="button" class="btn" disabled={{this.locked}} {{on "click" (fn this.paginate "audit" -1)}}>Trước</button>{{/if}}<span>Trang {{this.report.audit_page}}</span>{{#if this.auditNext}}<button type="button" class="btn" disabled={{this.locked}} {{on "click" (fn this.paginate "audit" 1)}}>Sau</button>{{/if}}</div></details>
               {{/if}}
             </section>
           {{else if this.showSettings}}
             <section class="sm-panel"><div class="sm-title"><h2>Thiết lập hồ</h2><button type="button" class="btn" disabled={{this.locked}} {{on "click" (fn this.openForm "configure" null)}}>Sửa</button></div>
               <p>{{this.data.pond.name}} · {{this.data.pond.address}}</p><p>{{this.profile.seat_count}} ô · nhắc trước {{this.profile.warning_minutes}} phút</p>
               <div class="sm-title"><h3>Giá ca câu & nối ca</h3><button type="button" class="btn btn-primary" disabled={{this.locked}} {{on "click" (fn this.openForm "save_plan" null)}}>+ Ca câu</button></div>
-              {{#each this.plans as |p|}}<div class="sm-row"><div><strong>{{p.name}}</strong><small>{{p.minutes}} phút · {{if p.active "Đang bán" "Ngừng bán"}}</small></div><b>{{p.priceLabel}}</b><button type="button" class="btn btn-small" disabled={{this.locked}} {{on "click" (fn this.openForm "save_plan" p)}}>Sửa</button></div>{{else}}<p>Tạo các ca theo quy định của hồ. Giá và thời lượng do chủ hồ quyết định.</p>{{/each}}
+              {{#each this.plans key="id" as |p|}}<div class="sm-row"><div><strong>{{p.name}}</strong><small>{{p.minutes}} phút · {{if p.active "Đang bán" "Ngừng bán"}}</small></div><b>{{p.priceLabel}}</b><button type="button" class="btn btn-small" disabled={{this.locked}} {{on "click" (fn this.openForm "save_plan" p)}}>Sửa</button></div>{{else}}<p>Tạo các ca theo quy định của hồ. Giá và thời lượng do chủ hồ quyết định.</p>{{/each}}
             </section>
           {{else}}
             <section class="sm-panel"><h2>Giải đấu & sự kiện cùng hồ</h2><p>Thông tin này dùng ID hồ của SORAE TRỰC TIẾP. Không tự đưa tiền câu, khách quen hay cá hằng ngày vào giải.</p>
-              {{#each this.liveEvents as |t|}}<div class="sm-row"><div><strong>{{t.title}}</strong><small>{{t.time}} · {{t.stateLabel}}</small></div><a class="btn" href={{t.path}}>Mở</a></div>{{else}}<p>Chưa có chương trình liên kết.</p>{{/each}}<a class="btn btn-primary" href="/giai-dau">Mở SORAE TRỰC TIẾP</a>
+              {{#each this.liveEvents key="id" as |t|}}<div class="sm-row"><div><strong>{{t.title}}</strong><small>{{t.time}} · {{t.stateLabel}}</small></div><a class="btn" href={{t.path}}>Mở</a></div>{{else}}<p>Chưa có chương trình liên kết.</p>{{/each}}<a class="btn btn-primary" href="/giai-dau">Mở SORAE TRỰC TIẾP</a>
             </section>
           {{/if}}
         {{else}}

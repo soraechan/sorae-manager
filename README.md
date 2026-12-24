@@ -1,6 +1,10 @@
-# SORAE MANAGER — Quản lý hồ câu v0.1.0 Beta
+# SORAE MANAGER — Quản lý hồ câu v0.1.1 Beta
 
 Plugin Discourse riêng cho Sorae.VN, được phát triển ngày 24/12/2026 dựa trên mã nguồn **SORAE TRỰC TIẾP v0.1.26 Beta** (sorae-giai-dau). Không chép đè hay sửa plugin giải đấu. Đây là bản Beta nghiệp vụ quản lý hằng ngày, chưa được kiểm chứng end-to-end trên máy chủ Discourse thật.
+
+## Hotfix 0.1.1 — sửa mất focus khi nhập
+
+Khắc phục lỗi báo cáo ngày 24/12/2026: nhập một ký tự trong form thì mất con trỏ, chỉ nhập tiếp khi click lại hoặc dán chuỗi. Dùng khóa ổn định theo phiên bản form + tên trường; select option theo giá trị; các vòng lặp dữ liệu theo ID. Giữ nguyên dữ liệu nháp khi gõ, không đổi API, DB hoặc quyền. Xem `HOTFIX_0.1.1.md` và kiểm tra `node script/check_input_focus.mjs`.
 
 ## 1. Chức năng
 
