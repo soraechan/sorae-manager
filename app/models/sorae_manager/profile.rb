@@ -10,6 +10,8 @@ module ::SoraeManager
     has_many :customers, class_name: "SoraeManager::Customer"
     has_many :bookings, class_name: "SoraeManager::Booking"
     has_many :visits, class_name: "SoraeManager::Visit"
+    has_many :incomes, class_name: "SoraeManager::Income"
+    has_many :program_finances, class_name: "SoraeManager::ProgramFinance"
     has_many :expenses, class_name: "SoraeManager::Expense"
     has_many :events, class_name: "SoraeManager::Event"
   end

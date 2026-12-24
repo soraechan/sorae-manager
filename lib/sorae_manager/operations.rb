@@ -4,6 +4,7 @@ require "digest"
 require "json"
 require "date"
 require "time"
+require_relative "tournament_bridge"
 
 module ::SoraeManager
   class RuleError < StandardError; end
@@ -12,8 +13,8 @@ module ::SoraeManager
   class Operations
     MAX_MONEY = 100_000_000
     ACTIONS = %w[configure save_category save_product save_plan save_customer
-      book cancel_booking receive extend add_service void_line move record_catch void_catch
-      checkout cancel_visit add_expense void_expense].freeze
+      book move_booking cancel_booking receive extend edit_session add_service void_line move record_catch void_catch
+      checkout pay release link_tournament link_history cancel_visit add_expense void_expense save_program_finance add_income void_income].freeze
 
     def initialize(profile, actor, payload)
       @p = profile
@@ -95,6 +96,7 @@ module ::SoraeManager
       count = int("seat_count", 1, 500)
       check!(!@p.visits.where(status: "open").where("seat > ?", count).exists? &&
         !@p.bookings.where(status: "reserved").where("seat > ?", count).exists?, "Không thể giảm số ô khi vẫn có khách hoặc đặt chỗ ở ô bị bỏ.")
+      TournamentBridge.check_capacity!(@p, count)
       @p.update!(seat_count: count, warning_minutes: int("warning_minutes", 1, 180))
       { profile_id: @p.id }
     end
@@ -155,12 +157,24 @@ module ::SoraeManager
       c = customer
       label = c&.name || str("guest_name", 120)
       check!(label.present?, "Nhập tên hoặc chọn khách quen để giữ ô.")
-      r = @p.bookings.create!(seat: n, customer: c, guest_name: label, arrival_at: arrival, note: str("note", 500))
+      r = @p.bookings.create!(seat: n, customer: c, guest_name: label, arrival_at: arrival, note: str("note", 500), tournament_id: optional_id("tournament_id"))
+      TournamentBridge.book!(@p, r, @actor)
       { booking_id: r.id, seat: n }
+    end
+
+    def move_booking
+      r = item(@p.bookings.where(status: "reserved"), "booking_id")
+      target = seat
+      free_seat!(target)
+      TournamentBridge.move_booking!(@p, r, target, @actor)
+      old = r.seat
+      r.update!(seat: target)
+      { booking_id: r.id, from: old, to: target }
     end
 
     def cancel_booking
       r = item(@p.bookings.where(status: "reserved"), "booking_id")
+      TournamentBridge.cancel_booking!(@p, r, @actor)
       r.update!(status: "cancelled")
       { booking_id: r.id, seat: r.seat, reason: str("reason", 250, required: true) }
     end
@@ -183,6 +197,16 @@ module ::SoraeManager
       visit = @p.visits.create!(seat: n, initial_seat: n, customer: c, guest_name: label,
         started_at: now, ends_at: now + plan.minutes.minutes, note: str("note", 500))
       add_plan!(visit, plan)
+      event_id = optional_id("tournament_id") || booking&.tournament_id
+      check!(!booking&.tournament_id || event_id == booking.tournament_id, "Ô đặt giải phải nhận đúng chương trình.")
+      check!(@data["fee_mode"] != "surcharge" || event_id, "Chọn chương trình trước khi thêm phí giải.")
+      if event_id
+        mode, surcharge = event_fee(event_id)
+        TournamentBridge.link!(@p, visit, event_id, @actor, fee_mode: mode, surcharge: surcharge, booking: booking)
+      end
+      if @data["paid_now"] == true && visit.balance > 0
+        collect!(visit, visit.balance)
+      end
       booking&.update!(status: "checked_in")
       { visit_id: visit.id, seat: n, plan_id: plan.id, price: plan.price }
     end
@@ -195,8 +219,21 @@ module ::SoraeManager
       check!(new_end > Time.current, "Ca nối vẫn đã hết giờ. Chọn ca dài hơn hoặc trả ô và nhận ca mới.")
       check!(new_end <= v.started_at + 7.days, "Một lượt câu không dài quá 7 ngày.")
       add_plan!(v, plan)
+      TournamentBridge.extend!(v, new_end, @actor)
       v.update!(ends_at: new_end)
       { visit_id: v.id, plan_id: plan.id, price: plan.price, ends_at: new_end.iso8601 }
+    end
+
+    def edit_session
+      v = open_visit
+      start_at, end_at = local_time("started_at"), local_time("ends_at")
+      check!(start_at <= Time.current + 60 && end_at > start_at && end_at - start_at <= 7.days, "Giờ nhận/kết thúc không hợp lệ.")
+      # Billing follows the selected plan, not clock correction.
+      TournamentBridge.edit_session!(v, start_at, end_at, @actor)
+      before = v.slice(:started_at,:ends_at)
+      reason = str("reason", 250, required: true)
+      v.update!(started_at: start_at, ends_at: end_at)
+      { visit_id: v.id, before: before, after: v.slice(:started_at,:ends_at), reason: reason }
     end
 
     def add_service
@@ -214,6 +251,7 @@ module ::SoraeManager
       v = open_visit
       row = item(v.active_lines.where(kind: "service"), "line_id")
       reason = str("reason", 250, required: true)
+      check!(v.balance >= row.unit_price * row.quantity, "Không thể hủy dòng đã thu. Cần xử lý hoàn tiền trước.")
       row.update!(voided_at: Time.current, voided_by_id: @actor.id, void_reason: reason)
       { visit_id: v.id, line_id: row.id, reason: reason }
     end
@@ -223,12 +261,14 @@ module ::SoraeManager
       n = seat
       free_seat!(n)
       from = v.seat
+      TournamentBridge.move!(v, n, @actor)
       v.update!(seat: n)
       { visit_id: v.id, from: from, to: n }
     end
 
     def record_catch
       v = open_visit
+      check!(!v.tournament_links.where(released_at: nil).exists?, "Lượt đang liên kết giải: dùng Báo / cân cá trong Giải đấu để tính giải một lần.")
       qty = int("quantity", 1, 1000)
       grams = @data["grams"].blank? ? nil : int("grams", 1, 1_000_000)
       check!(grams.nil? || qty == 1, "Cân từng con hoặc báo số lượng không cân.")
@@ -245,37 +285,190 @@ module ::SoraeManager
       { visit_id: v.id, catch_id: r.id, reason: reason }
     end
 
+    def link_tournament
+      v = open_visit
+      event_id = int("tournament_id", 1, 9_000_000_000_000_000)
+      mode, surcharge = event_fee(event_id)
+      link = TournamentBridge.link!(@p, v, event_id, @actor, fee_mode: mode, surcharge: surcharge)
+      { visit_id: v.id, tournament_id: link.tournament_id }
+    end
+
+    def link_history
+      check!(@data["confirm_history"] == true, "Xác nhận lượt đã tham gia thực tế.")
+      v = item(@p.visits.where(status: %w[paid released]), "visit_id")
+      TournamentBridge.link_history!(@p, v, int("tournament_id", 1, 9_000_000_000_000_000), @actor)
+    end
+
+    def collect!(v, amount)
+      check!(amount.positive? && amount <= v.balance, "Số tiền phải lớn hơn 0 và không vượt dư nợ.")
+      method = str("payment_method", 20, required: true)
+      check!(%w[cash transfer other].include?(method), "Hình thức thanh toán không hợp lệ.")
+      note = str("note", 500)
+      v.payments.create!(amount: amount, payment_method: method, note: note, paid_at: Time.current, actor_id: @actor.id)
+      v.update!(paid_amount: v.paid_amount + amount, payment_method: method, payment_note: note)
+    end
+
+    def pay
+      v = item(@p.visits.where(status: %w[open released]), "visit_id")
+      amount = int("amount", 1, 200_000_000_000_000)
+      collect!(v, amount)
+      v.update!(status: "paid") if v.status == "released" && v.balance.zero?
+      { visit_id: v.id, amount: amount, balance: v.balance }
+    end
+
+    def release
+      v = open_visit
+      check!(v.balance.zero? || @data["confirm_unpaid"] == true, "Xác nhận trả ô còn nợ.")
+      close_visit!(v)
+      { visit_id: v.id, seat: v.seat, balance: v.balance }
+    end
+
+    def close_visit!(v)
+      TournamentBridge.release!(v, @actor)
+      v.update!(status: v.balance.zero? ? "paid" : "released", closed_at: Time.current, subtotal: v.calculate_total)
+    end
+
     def checkout
       v = open_visit
       subtotal = v.calculate_total
       check!(subtotal == int("expected_subtotal", 0, 200_000_000_000_000), "Hóa đơn đã thay đổi. Kiểm tra lại trước khi thu tiền.")
-      discount = int("discount", 0, subtotal)
-      method = str("payment_method", 20, required: true)
-      check!(%w[cash transfer other].include?(method), "Hình thức thanh toán không hợp lệ.")
-      note = str("note", 500)
-      v.update!(status: "paid", closed_at: Time.current, subtotal: subtotal, discount: discount,
-        paid_amount: subtotal - discount, payment_method: method, payment_note: note)
-      { visit_id: v.id, seat: v.seat, amount: v.paid_amount, discount: discount, note: note, method: method }
+      discount = int("discount", 0, subtotal - v.paid_amount - v.award_credit)
+      v.update!(discount: discount)
+      amount = v.balance
+      collect!(v, amount) if amount.positive?
+      close_visit!(v)
+      { visit_id: v.id, seat: v.seat, amount: amount, discount: discount }
     end
 
     def cancel_visit
       v = open_visit
       reason = str("reason", 250, required: true)
+      check!(v.paid_amount.zero? && v.award_credit.zero?, "Lượt đã thu hoặc cấn trừ, không được hủy trực tiếp.")
+      check!(!v.tournament_links.exists?, "Lượt có lịch sử giải đấu. Hãy trả ô thay vì hủy.")
       v.update!(status: "cancelled", closed_at: Time.current, subtotal: v.calculate_total)
       { visit_id: v.id, seat: v.seat, reason: reason }
     end
 
+    def event_for(id)
+      return nil if id.nil?
+      TournamentBridge.event_scope(@p).find(id)
+    end
+
+    def event_fee(event_id)
+      event_for(event_id)
+      mode = @data.fetch("fee_mode", "preset")
+      if mode == "preset"
+        setting = @p.program_finances.find_by(tournament_id: event_id)
+        return [setting&.fee_mode || "base", setting&.surcharge || 0]
+      end
+      check!(%w[base free surcharge].include?(mode), "Chế độ phí không hợp lệ.")
+      [mode, mode == "surcharge" ? int("surcharge", 1, MAX_MONEY) : 0]
+    end
+
+    def save_program_finance
+      t = event_for(int("tournament_id", 1, 9_000_000_000_000_000))
+      check!(t.deleted_at.nil?, "Không cấu hình giá cho chương trình đã xóa.")
+      mode = str("fee_mode", 20, required: true)
+      check!(%w[base free surcharge].include?(mode), "Chế độ phí không hợp lệ.")
+      surcharge = mode == "surcharge" ? int("surcharge", 1, MAX_MONEY) : 0
+      r = @p.program_finances.find_or_initialize_by(tournament_id: t.id)
+      r.update!(fee_mode: mode, surcharge: surcharge, budget: int("budget", 0, 100_000_000_000))
+      { tournament_id: t.id, fee_mode: mode, surcharge: surcharge, budget: r.budget }
+    end
+
+    def cash_method
+      method = str("payment_method", 20) || "other"
+      check!(%w[cash transfer other].include?(method), "Hình thức tiền không hợp lệ.")
+      method
+    end
+
     def add_expense
-      r = @p.expenses.create!(name: str("name", 120, required: true), amount: int("amount", 1, 1_000_000_000),
-        spent_at: Time.current, note: str("note", 500))
-      { expense_id: r.id, amount: r.amount }
+      t = event_for(optional_id("tournament_id"))
+      category = str("category", 20) || "other"
+      check!(%w[other stock fish labor utilities award rung gift event].include?(category), "Danh mục chi không hợp lệ.")
+      amount = int("amount", 1, 1_000_000_000)
+      credit = @data["credit_amount"].blank? ? 0 : int("credit_amount", 0, amount)
+      reference = str("reference", 120)&.downcase
+      prize = %w[award rung gift].include?(category)
+      check!(!prize || (t && reference.present?), "Chi giải/Rung/quà cần chương trình và mã khoản chi duy nhất.")
+      check!(!reference || t, "Mã đối soát chỉ dùng với chương trình.")
+      check!(!reference || !@p.expenses.where(tournament_id: t.id, reference: reference, voided_at: nil).exists?, "Mã khoản chi đã tồn tại.")
+      v = nil
+      if credit.positive?
+        check!(prize && t, "Chỉ cấn trừ khoản thưởng của chương trình.")
+        v = item(@p.visits.where(status: %w[open released]), "visit_id")
+        check!(v.tournament_links.exists?(tournament_id: t.id), "Lượt không thuộc chương trình.")
+        check!(credit <= v.balance, "Cấn trừ không được vượt số tiền khách còn nợ.")
+      elsif optional_id("visit_id")
+        check!(t && prize, "Chỉ gắn lượt với khoản thưởng của chương trình.")
+        v = item(@p.visits.where.not(status: "cancelled"), "visit_id")
+        check!(v.tournament_links.exists?(tournament_id: t.id), "Lượt không thuộc chương trình.")
+      end
+      if reference&.start_with?("award:", "gift:", "spontaneous:")
+        check!(t && prize, "Mã chi thưởng phải thuộc chương trình.")
+        t.with_lock do
+          if reference.start_with?("award:")
+            key = reference.delete_prefix("award:")
+            result = t.manual_award_results[key] || t.confirmed_auto_awards.dig(key,"result")
+            check!(category == "award" && result.present? && result["seat"].to_i.positive?, "Hạng mục chưa được xác nhận hoặc đã thay đổi.")
+            check!(!v || v.tournament_links.exists?(tournament_id: t.id,seat: result["seat"].to_i), "Ô nhận thưởng không khớp lượt chọn.")
+          elsif reference.start_with?("spontaneous:")
+            key = reference.delete_prefix("spontaneous:")
+            reward = Array(t.spontaneous_gifts).find { |r| r["id"].to_s.downcase == key }
+            check!(category == "rung" && reward && reward["delivered"] && !reward["cancelled"], "Rung đột xuất chưa trao hoặc không tồn tại.")
+            check!(!v || v.tournament_links.exists?(tournament_id: t.id,seat: reward["seat"].to_i), "Ô nhận Rung không khớp lượt chọn.")
+          else
+            match = /\Agift:(\d+):(\d+)\z/.match(reference)
+            check!(match && %w[gift rung].include?(category), "Mã quà không hợp lệ.")
+            gift = t.gift_programs.find(match[1])
+            grant = gift.grants.find(match[2])
+            check!(grant.delivered_at.present?, "Chỉ ghi chi sau khi đã xác nhận trao quà.")
+            check!(!v || v.tournament_links.exists?(tournament_id: t.id, seat: grant.seat), "Ô nhận quà không khớp lượt chọn.")
+          end
+        end
+      end
+      r = @p.expenses.create!(name: str("name", 120, required: true), amount: amount,
+        tournament_id: t&.id, category: category, payment_method: cash_method, reference: reference,
+        credit_amount: credit, visit_id: v&.id, spent_at: Time.current, note: str("note", 500))
+      if credit.positive?
+        v.update!(award_credit: v.award_credit + credit)
+        v.update!(status: "paid") if v.status == "released" && v.balance.zero?
+      end
+      { expense_id: r.id, amount: r.amount, cash_amount: r.cash_amount, credit: credit, tournament_id: t&.id, visit_id: v&.id, reference: reference }
     end
 
     def void_expense
       r = item(@p.expenses.where(voided_at: nil), "expense_id")
       reason = str("reason", 250, required: true)
+      # Void only erroneous entries, never claim a real-world refund. Keep the audit.
+      if r.credit_amount.positive?
+        v = @p.visits.find(r.visit_id)
+        check!(v.award_credit >= r.credit_amount, "Dữ liệu cấn trừ không hợp lệ.")
+        v.update!(award_credit: v.award_credit - r.credit_amount)
+        v.update!(status: "released") if v.status == "paid" && v.balance.positive?
+      end
       r.update!(voided_at: Time.current)
-      { expense_id: r.id, reason: reason }
+      { expense_id: r.id, reason: reason, restored_debt: r.credit_amount }
+    end
+
+    def add_income
+      t = event_for(optional_id("tournament_id"))
+      category = str("category", 20, required: true)
+      check!(%w[sponsor other].include?(category), "Khoản thu khác không dùng để thu lại tiền ca/dịch vụ.")
+      reference = str("reference", 120)&.downcase
+      check!(!reference || t, "Mã đối soát chỉ dùng với chương trình.")
+      check!(!reference || !@p.incomes.where(tournament_id: t.id, reference: reference, voided_at: nil).exists?, "Mã khoản thu đã tồn tại.")
+      r = @p.incomes.create!(name: str("name", 120, required: true), category: category,
+        tournament_id: t&.id, amount: int("amount", 1, 1_000_000_000), payment_method: cash_method,
+        received_at: Time.current, reference: reference, note: str("note", 500))
+      { income_id: r.id, amount: r.amount, tournament_id: t&.id }
+    end
+
+    def void_income
+      r = item(@p.incomes.where(voided_at: nil), "income_id")
+      reason = str("reason", 250, required: true)
+      r.update!(voided_at: Time.current)
+      { income_id: r.id, reason: reason }
     end
   end
 end

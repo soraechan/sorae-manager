@@ -2,7 +2,7 @@
 
 # name: sorae-manager
 # about: SORAE Quản lý hồ câu – vận hành, dịch vụ, khách quen và thanh toán
-# version: 0.1.1
+# version: 0.3.0
 # authors: Sorae.vn
 
 enabled_site_setting :sorae_manager_enabled
@@ -14,6 +14,7 @@ module ::SoraeManager
 
   def self.allowed?(user)
     return false unless SiteSetting.sorae_manager_enabled && user && user.active? && !user.suspended? && !user.staged?
+    return true if user.admin?
     group = ::Group.find_by(name: SiteSetting.sorae_manager_owner_group)
     group.present? && ::GroupUser.exists?(group_id: group.id, user_id: user.id)
   end

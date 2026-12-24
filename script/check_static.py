@@ -25,7 +25,7 @@ for file in ROOT.glob("assets/javascripts/discourse/**/*"):
                 check(bool(blocks) and blocks.pop()==name,f"{file.name}: mismatched template {name}")
         check(not blocks, f"{file.name}: blocks closed")
         text=re.sub(r"<template>[\s\S]*</template>","",text)
-        text=re.sub(r"@(tracked|action)\s+","",text)
+    text=re.sub(r"@(tracked|action)\s+","",text)
     with tempfile.NamedTemporaryFile(suffix=".mjs",mode="w") as f:
         f.write(text);f.flush()
         subprocess.run(["node","--check",f.name],check=True)
@@ -35,7 +35,7 @@ for path in ROOT.glob("config/**/*.yml"):
 
 ops=read("lib/sorae_manager/operations.rb")
 controller=read("app/controllers/sorae_manager/manager_controller.rb")
-migration=read("db/migrate/20261224000001_create_sorae_manager.rb")
+migration="\n".join(p.read_text() for p in sorted((ROOT/"db/migrate").glob("*.rb")))
 client=read("assets/javascripts/discourse/components/sorae-manager.gjs")
 actions=re.search(r"ACTIONS = %w\[([\s\S]+?)\]",ops).group(1).split()
 for a in actions:
@@ -46,7 +46,7 @@ for f in ROOT.glob("app/models/sorae_manager/*.rb"):
     check(f"create_table :{table}" in migration,f"table missing: {table}")
 check("ALTER TABLE sorae_tournaments" not in migration and "add_reference :sorae_tournaments" not in migration,"Live schema unchanged")
 check("current_user.id" in controller and "owned_ponds.find" in controller,"owner scoping exists")
-check("GroupUser.exists?" in read("plugin.rb") and "user.admin?" not in read("plugin.rb"),"strict group gate exists")
+check("GroupUser.exists?" in read("plugin.rb") and "return true if user.admin?" in read("plugin.rb"),"owner group gate and admin access exist")
 check("p.with_lock" in controller and "p.revision == revision.to_i" in controller and "fingerprint" in controller,"lock/retry checks exist")
 check("unit_price: product.price" in ops and "unit_price: plan.price" in ops,"snapshot prices")
 check("sm_request_once" in migration and "sm_one_open_visit" in migration,"unique database indexes")

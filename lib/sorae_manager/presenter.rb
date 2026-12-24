@@ -29,13 +29,23 @@ module ::SoraeManager
       catches = v.catches.to_a
       active = lines.reject(&:voided_at)
       fee = active.select { |l| l.kind == "fishing" }.sum { |l| l.unit_price * l.quantity }
+      event_fee = active.select { |l| l.kind == "event_fee" }.sum { |l| l.unit_price * l.quantity }
       service = active.select { |l| l.kind == "service" }.sum { |l| l.unit_price * l.quantity }
-      {
+      link = v.tournament_links.order(:id).last
+      live_fish = if link && TournamentBridge.supported? && ::SoraeTournaments::Weighing.column_names.include?("manager_visit_id")
+        ::SoraeTournaments::Weighing.valid_records.where(tournament_id: link.tournament_id, manager_visit_id: v.id).count
+      else
+        0
+      end
+      { 
+        tournament_id: link&.tournament_id, tournament_active: link.present? && link.released_at.nil?,
+        balance: v.status == "cancelled" ? 0 : fee + event_fee + service - v.discount - v.paid_amount - v.award_credit,
         id: v.id, seat: v.seat, initial_seat: v.initial_seat, customer_id: v.customer_id,
         guest_name: v.guest_name, started_at: v.started_at.iso8601, ends_at: v.ends_at.iso8601,
-        closed_at: v.closed_at&.iso8601, status: v.status, note: v.note, fee: fee, service: service,
-        subtotal: fee + service, paid_amount: v.paid_amount, discount: v.discount, payment_method: v.payment_method, payment_note: v.payment_note,
-        fish_count: catches.reject(&:voided_at).sum(&:quantity),
+        closed_at: v.closed_at&.iso8601, status: v.status, note: v.note, fee: fee, event_fee: event_fee, service: service, award_credit: v.award_credit,
+        subtotal: fee + event_fee + service, paid_amount: v.paid_amount, discount: v.discount, payment_method: v.payment_method, payment_note: v.payment_note,
+        fish_count: catches.reject(&:voided_at).sum(&:quantity) + live_fish,
+        live_fish_count: live_fish,
         lines: line_rows ? lines.map { |l| l.slice(:id, :kind, :name, :category_name, :unit, :unit_price, :quantity, :minutes, :voided_at, :void_reason) } : [],
         catches: line_rows ? catches.map { |r| r.slice(:id, :quantity, :grams, :species, :note, :voided_at) } : [],
       }
@@ -43,11 +53,17 @@ module ::SoraeManager
 
     def state
       visits = @p.visits.where(status: "open").includes(:lines, :catches).order(:seat).map { |v| visit_row(v) }
-      stats = @p.visits.where(status: "paid").group(:customer_id).sum(:paid_amount)
+      debts = @p.visits.where(status: "released").order(closed_at: :desc, id: :desc)
+      stats = @p.visits.where.not(status: "cancelled").group(:customer_id).sum(:paid_amount)
       counts = @p.visits.where(status: "paid").group(:customer_id).count
       dates = @p.visits.where(status: "paid").group(:customer_id).maximum(:closed_at)
+      policies = @p.program_finances.index_by(&:tournament_id)
       events = ::SoraeTournaments::Tournament.where(pond_id: @p.pond_id, owner_id: @p.pond.owner_id, deleted_at: nil)
-        .order(starts_at: :desc).limit(20).map { |t| t.slice(:id, :title, :status, :program_kind, :public_slug, :starts_at, :ends_at) }
+        .order(Arel.sql("CASE WHEN status IN ('open','running','settling') THEN 0 ELSE 1 END"), starts_at: :desc).limit(100).map do |t|
+          policy = policies[t.id]
+          t.slice(:id, :title, :status, :program_kind, :public_slug, :starts_at, :ends_at, :mode, :capacity, :fee_vnd).merge(
+            fee_mode: policy&.fee_mode || "base", surcharge: policy&.surcharge || 0, budget: policy&.budget || 0)
+        end
       {
         pond: self.class.pond_row(@p.pond, @p.id),
         profile: @p.slice(:id, :seat_count, :warning_minutes, :revision),
@@ -60,63 +76,84 @@ module ::SoraeManager
             visits: counts.fetch(r.id, 0), spent: stats.fetch(r.id, 0), last_visit: dates[r.id]&.iso8601)
         end,
         visits: visits,
-        bookings: @p.bookings.where(status: "reserved").order(:seat).map { |r| r.slice(:id, :seat, :customer_id, :guest_name, :arrival_at, :note) },
-        summary: totals(today).merge(unpaid: visits.sum { |r| r[:subtotal] }, occupied: visits.length),
+        debts: debts.limit(100).includes(:lines, :catches).map { |v| visit_row(v, line_rows: false) },
+        debt_count: debts.count,
+        integration_available: TournamentBridge.supported?,
+        full_integration_available: TournamentBridge.full_supported?,
+        bookings: @p.bookings.where(status: "reserved").order(:seat).map { |r| r.slice(:id, :seat, :customer_id, :guest_name, :arrival_at, :note, :tournament_id) },
+        summary: totals(today).merge(unpaid: visits.sum { |r| r[:balance] } + debts.sum("subtotal - discount - paid_amount - award_credit"), occupied: visits.length),
         live_events: events,
       }
     end
 
     def totals(day)
       period = range(day)
-      paid = @p.visits.where(status: "paid", closed_at: period)
+      paid = @p.visits.where(status: %w[paid released], closed_at: period)
+      transactions = Payment.where(visit_id: @p.visits.select(:id), paid_at: period)
       fee = Line.where(visit_id: paid.select(:id), kind: "fishing", voided_at: nil).sum("unit_price * quantity")
       service = Line.where(visit_id: paid.select(:id), kind: "service", voided_at: nil).sum("unit_price * quantity")
-      expenses = @p.expenses.where(spent_at: period, voided_at: nil).sum(:amount)
-      { date: day.iso8601, paid: paid.sum(:paid_amount), fee: fee, service: service, discount: paid.sum(:discount),
-        receipt_count: paid.count, expenses: expenses, cash: paid.where(payment_method: "cash").sum(:paid_amount),
-        transfer: paid.where(payment_method: "transfer").sum(:paid_amount), other: paid.where(payment_method: "other").sum(:paid_amount) }
+      expense_rows = @p.expenses.where(spent_at: period, voided_at: nil)
+      income_rows = @p.incomes.where(received_at: period, voided_at: nil)
+      credit = expense_rows.sum(:credit_amount)
+      expenses = expense_rows.sum(:amount) - credit
+      other_income = income_rows.sum(:amount)
+      event_fee = Line.where(visit_id: paid.select(:id), kind: "event_fee", voided_at: nil).sum("unit_price * quantity")
+      { date: day.iso8601, paid: transactions.sum(:amount) + other_income, visit_paid: transactions.sum(:amount), other_income: other_income, fee: fee, event_fee: event_fee, service: service, award_credit: credit, expense_value: expenses + credit, discount: paid.sum(:discount),
+        receipt_count: transactions.count, expenses: expenses, cash: transactions.where(payment_method: "cash").sum(:amount) + income_rows.where(payment_method: "cash").sum(:amount),
+        transfer: transactions.where(payment_method: "transfer").sum(:amount) + income_rows.where(payment_method: "transfer").sum(:amount), other: transactions.where(payment_method: "other").sum(:amount) + income_rows.where(payment_method: "other").sum(:amount) }
     end
 
     def customer_history(customer, page)
       visits = @p.visits.where(customer_id: customer.id).order(started_at: :desc, id: :desc)
       paid = visits.where(status: "paid")
       { customer: customer.slice(:id, :name), total: visits.count, page: page,
-        paid: paid.sum(:paid_amount), paid_count: paid.count,
+        paid: visits.where.not(status: "cancelled").sum(:paid_amount), paid_count: paid.count,
         visits: visits.offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).includes(:lines, :catches).map { |v| visit_row(v, line_rows: false) } }
     end
 
     def export_rows(day)
       period = range(day)
       summary = totals(day)
-      receipts = @p.visits.where(status: %w[paid cancelled], closed_at: period)
+      receipts = @p.visits.where(status: %w[paid released cancelled], closed_at: period)
       expenses = @p.expenses.where(spent_at: period)
-      raise RuleError, "Quá 10.000 bản ghi trong ngày; dùng báo cáo phân trang." if receipts.count + expenses.count > 10_000
-      rows = [["Ngày", day.iso8601], ["Đã thu", summary[:paid]], ["Tiền câu trước giảm", summary[:fee]],
-        ["Dịch vụ trước giảm", summary[:service]], ["Giảm giá", summary[:discount]], ["Chi phí đã ghi", summary[:expenses]],
+      transactions = Payment.where(visit_id: @p.visits.select(:id), paid_at: period)
+      incomes = @p.incomes.where(received_at: period)
+      raise RuleError, "Quá 10.000 bản ghi trong ngày; dùng báo cáo phân trang." if receipts.count + expenses.count + transactions.count + incomes.count > 10_000
+      rows = [["Ngày", day.iso8601], ["Đã thu", summary[:paid]], ["Tiền câu lượt đóng", summary[:fee]],
+        ["Phí giải lượt đóng",summary[:event_fee]],["Dịch vụ lượt đóng", summary[:service]],["Thu khác",summary[:other_income]],["Cấn trừ thưởng",summary[:award_credit]], ["Giảm giá", summary[:discount]], ["Chi phí đã ghi", summary[:expenses]],
         ["Thu trừ chi đã ghi (không phải lợi nhuận kế toán)", summary[:paid] - summary[:expenses]], [],
-        ["Loại", "Mã", "Ô", "Tên khách / nội dung", "Giờ VN", "Trạng thái", "Tiền câu", "Dịch vụ", "Giảm", "Đã thu", "Hình thức", "Chi phí"]]
+        ["Loại", "Mã", "Ô", "Tên khách / nội dung", "Giờ VN", "Trạng thái", "Tiền câu", "Dịch vụ", "Giảm", "Đã thu", "Hình thức", "Chi phí tiền", "Phí giải", "Cấn trừ"]]
       receipts.includes(:lines, :catches).find_each do |v|
         r = visit_row(v, line_rows: false)
         rows << ["Lượt câu", v.id, v.seat, v.guest_name, v.closed_at.in_time_zone(ZONE).strftime("%Y-%m-%d %H:%M"),
-          v.status, r[:fee], r[:service], v.discount, v.paid_amount, v.payment_method, nil]
+          v.status, r[:fee], r[:service], v.discount, nil, nil, nil, r[:event_fee], v.award_credit]
+      end
+      transactions.includes(:visit).find_each do |payment|
+        rows << ["Thu tiền", payment.id, payment.visit.seat, "Lượt ##{payment.visit_id}", payment.paid_at.in_time_zone(ZONE).strftime("%Y-%m-%d %H:%M"), "recorded", nil, nil, nil, payment.amount, payment.payment_method, nil]
+      end
+      incomes.find_each do |r|
+        rows << ["Thu khác",r.id,nil,r.name,r.received_at.in_time_zone(ZONE).strftime("%Y-%m-%d %H:%M"),r.voided_at ? "cancelled" : "recorded",nil,nil,nil,r.voided_at ? 0 : r.amount,r.payment_method,nil,nil,nil]
       end
       expenses.find_each do |e|
         rows << ["Chi phí", e.id, nil, e.name, e.spent_at.in_time_zone(ZONE).strftime("%Y-%m-%d %H:%M"),
-          e.voided_at ? "cancelled" : "recorded", nil, nil, nil, nil, nil, e.voided_at ? 0 : e.amount]
+          e.voided_at ? "cancelled" : "recorded", nil, nil, nil, nil, nil, e.voided_at ? 0 : e.cash_amount, nil, e.voided_at ? 0 : e.credit_amount]
       end
       rows
     end
 
     def report(day, page, expense_page, audit_page)
       period = range(day)
-      scope = @p.visits.where(status: %w[paid cancelled], closed_at: period).order(closed_at: :desc, id: :desc)
+      scope = @p.visits.where(status: %w[paid released cancelled], closed_at: period).order(closed_at: :desc, id: :desc)
       expense_scope = @p.expenses.where(spent_at: period).order(spent_at: :desc, id: :desc)
       audits = @p.events.where(created_at: period).order(id: :desc)
       {
         summary: totals(day), page: page, total: scope.count,
+        payment_total: Payment.where(visit_id: @p.visits.select(:id), paid_at: period).count,
+        payments: Payment.where(visit_id: @p.visits.select(:id), paid_at: period).order(paid_at: :desc, id: :desc).limit(100).map { |r| r.slice(:id,:visit_id,:amount,:payment_method,:paid_at,:note) },
         receipts: scope.offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).includes(:lines, :catches).map { |v| visit_row(v) },
         expense_page: expense_page, expense_total: expense_scope.count,
-        expenses: expense_scope.offset((expense_page - 1) * PAGE_SIZE).limit(PAGE_SIZE).map { |r| r.slice(:id, :name, :amount, :spent_at, :note, :voided_at) },
+        expenses: expense_scope.offset((expense_page - 1) * PAGE_SIZE).limit(PAGE_SIZE).map { |r| r.slice(:id, :name, :amount, :spent_at, :note, :voided_at, :category, :tournament_id, :reference, :credit_amount, :visit_id, :payment_method).merge(cash_amount: r.cash_amount) },
+        incomes: @p.incomes.where(received_at: period).order(received_at: :desc,id: :desc).limit(100).map { |r| r.slice(:id,:name,:category,:amount,:payment_method,:received_at,:reference,:note,:voided_at,:tournament_id) },
         audit_page: audit_page, audit_total: audits.count,
         audit: audits.offset((audit_page - 1) * PAGE_SIZE).limit(PAGE_SIZE).map { |r| r.slice(:id, :actor_id, :operation, :details, :created_at) },
       }

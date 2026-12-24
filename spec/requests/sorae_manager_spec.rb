@@ -49,14 +49,15 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     [cat, p.products.first, p.plans.first]
   end
 
-  it "requires exact group membership even for an admin and denies other owners' data" do
+  it "allows administrators and exact owner group, denies other owners' data" do
     pond = pond_for(owner, "alpha")
     sign_in(viewer)
     get "#{base}/list.json"
     expect(response.status).to eq(403)
     sign_in(admin)
     get "#{base}/list.json"
-    expect(response.status).to eq(403)
+    expect(response.status).to eq(200)
+    expect(response.parsed_body["ponds"].map { |r| r["id"] }).to include(pond.id)
     sign_in(owner)
     p = activate(pond)
     success(p, "save_customer", { name: "Khách riêng", phone: "0123456789", tier: "VIP", active: true })
@@ -182,4 +183,136 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     expect(expense.reload.voided_at).to be_present
     expect(p.events.where(operation: "void_expense").count).to eq(1)
   end
+  it "keeps the occupied seat on prepayment, records new service debt and collects after release once" do
+    sign_in(owner)
+    p = activate(pond_for(owner, "payment-bridge"))
+    _, product, plan = catalog(p)
+    success(p, "receive", { seat: 1, plan_id: plan.id, paid_now: true, payment_method: "cash" })
+    v = p.visits.last
+    expect(v.reload).to have_attributes(status: "open", paid_amount: 300_000)
+    expect(v.payments.sum(:amount)).to eq(300_000)
+    success(p, "add_service", { visit_id: v.id, product_id: product.id, quantity: 1 })
+    amount = v.reload.balance
+    expect(amount).to be > 0
+    command(p, "release", { visit_id: v.id, confirm_unpaid: false })
+    expect(response.status).to eq(422)
+    success(p, "release", { visit_id: v.id, confirm_unpaid: true })
+    expect(v.reload.status).to eq("released")
+    success(p, "receive", { seat: 1, plan_id: plan.id })
+    key, rev = SecureRandom.uuid, p.reload.revision
+    data = { visit_id: v.id, amount: amount, payment_method: "transfer" }
+    success(p, "pay", data, key: key, revision: rev)
+    success(p, "pay", data, key: key, revision: rev)
+    expect(v.reload.status).to eq("paid")
+    expect(v.payments.count).to eq(2)
+    expect(p.visits.where(status: "open", seat: 1).count).to eq(1)
+  end
+
+  it "creates a Manager event for the exact pond, links occupancy, keeps financial data private and records fish once" do
+    sign_in(owner)
+    SiteSetting.sorae_giai_dau_manager_only = true
+    pond = pond_for(owner, "bridge")
+    p = activate(pond)
+    _, product, plan = catalog(p)
+    local = ->(time) { time.in_time_zone("Asia/Ho_Chi_Minh").strftime("%Y-%m-%dT%H:%M") }
+    post "/giai-dau/create.json", params: { manager_pond_id: pond.id, tournament: {
+      mode: "live", program_kind: "tournament", recording_mode: "flexible",
+      title: "Giải liên kết", pond_name: "Tên không được thay ID", address: "Hà Nội", capacity: "45",
+      fishing_type: "Câu đài", starts_at: local.call(1.hour.ago), ends_at: local.call(2.hours.from_now),
+    } }
+    expect(response.status).to eq(201), response.body
+    t = SoraeTournaments::Tournament.find(response.parsed_body["id"])
+    expect(t).to have_attributes(pond_id: pond.id, owner_id: owner.id, capacity: p.seat_count, manager_managed: true)
+    post "/giai-dau/#{t.id}/transition.json", params: { target: "running" }
+    expect(response.status).to eq(200)
+    success(p, "receive", { seat: 1, plan_id: plan.id, tournament_id: t.id, guest_name: "Khách riêng", paid_now: true, payment_method: "cash", fee_mode: "surcharge", surcharge: 20_000 })
+    v = p.visits.last
+    expect(v.balance).to eq(0)
+    expect(v.paid_amount).to eq(320_000)
+    expect(t.seat_assignments.find_by!(seat: 1)).to have_attributes(occupied: true, angler_label: nil)
+    command(p, "move", { visit_id: v.id, seat: 2 })
+    expect(response.status).to eq(422)
+    post "/giai-dau/#{t.id}/seat-status.json", params: { seat: 1, seat_action: "check_out" }
+    expect(response.status).to eq(422)
+    key = SecureRandom.uuid
+    2.times do
+      post "/giai-dau/#{t.id}/weighings.json", params: { seat: 1, fish_quantity: "1", request_key: key, species: "Cá chép" }
+      expect(response.status).to eq(200), response.body
+    end
+    expect(t.weighings.where(manager_visit_id: v.id).count).to eq(1)
+    get "#{base}/ponds/#{pond.id}.json"
+    expect(response.parsed_body["visits"].first["fish_count"]).to eq(1)
+    get "/giai-dau/#{t.id}.json"
+    expect(response.parsed_body["can_manage"]).to eq(false)
+    expect(response.body).not_to include("Khách riêng", "paid_amount", "manager_visit_id")
+    get "/giai-dau/#{t.id}.json", params: { manager_pond_id: pond.id }
+    expect(response.parsed_body["can_manage"]).to eq(true)
+    success(p, "release", { visit_id: v.id })
+    expect(t.seat_assignments.find_by!(seat: 1).occupied?).to eq(false)
+    sign_in(other_owner)
+    get "/giai-dau/#{t.id}.json", params: { manager_pond_id: pond.id }
+    expect(response.status).to eq(404)
+  end
+
+  it "shares reserved seats, snapshots a program fee and reconciles actual cash and noncash award credits once" do
+    sign_in(owner)
+    SiteSetting.sorae_giai_dau_manager_only = true
+    pond = pond_for(owner, "finance-program")
+    p = activate(pond)
+    _, product, plan = catalog(p, 20_000)
+    local = ->(time) { time.in_time_zone("Asia/Ho_Chi_Minh").strftime("%Y-%m-%dT%H:%M") }
+    post "/giai-dau/create.json", params: { manager_pond_id: pond.id, tournament: {
+      mode: "live", program_kind: "tournament", recording_mode: "flexible",
+      title: "Giải doanh thu", pond_name: pond.name, address: pond.address, capacity: "45",
+      fishing_type: "Câu đài", starts_at: local.call(1.hour.ago), ends_at: local.call(2.hours.from_now),
+    } }
+    expect(response.status).to eq(201), response.body
+    t = SoraeTournaments::Tournament.find(response.parsed_body["id"])
+    success(p,"save_program_finance",{tournament_id:t.id,fee_mode:"surcharge",surcharge:50_000,budget:1_000_000})
+    success(p,"book",{seat:1,tournament_id:t.id,guest_name:"Khách riêng",arrival_at:local.call(10.minutes.from_now)})
+    booking=p.bookings.last
+    expect(t.seat_assignments.find_by!(seat:1)).to have_attributes(reserved:true,reservation_name:nil)
+    success(p,"move_booking",{booking_id:booking.id,seat:2})
+    expect(t.seat_assignments.find_by!(seat:1).reserved?).to eq(false)
+    expect(t.seat_assignments.find_by!(seat:2).reserved?).to eq(true)
+    post "/giai-dau/#{t.id}/transition.json", params:{target:"running"}
+    expect(response.status).to eq(200)
+    success(p,"receive",{seat:2,booking_id:booking.id,plan_id:plan.id,fee_mode:"preset"})
+    v=p.visits.last
+    expect(v.active_lines.where(kind:"event_fee").sum(:unit_price)).to eq(50_000)
+    expect(t.seat_assignments.find_by!(seat:2)).to have_attributes(reserved:false,occupied:true)
+    success(p,"add_service",{visit_id:v.id,product_id:product.id,quantity:1})
+    success(p,"pay",{visit_id:v.id,amount:200_000,payment_method:"cash"})
+    expense={tournament_id:t.id,category:"award",name:"Thưởng tổng kết",reference:"manual-award-test",amount:80_000,credit_amount:50_000,visit_id:v.id,payment_method:"cash"}
+    key,rev=SecureRandom.uuid,p.reload.revision
+    2.times { success(p,"add_expense",expense,key:key,revision:rev) }
+    expect(p.expenses.where(reference:"manual-award-test").count).to eq(1)
+    expect(v.reload).to have_attributes(paid_amount:200_000,award_credit:50_000,status:"open")
+    expect(v.balance).to eq(120_000)
+    command(p,"add_expense",expense)
+    expect(response.status).to eq(422)
+    success(p,"add_income",{tournament_id:t.id,category:"sponsor",name:"Tài trợ",amount:150_000,payment_method:"transfer",reference:"sponsor-1"})
+    get "#{base}/ponds/#{pond.id}/finance.json",params:{tournament_id:t.id}
+    expect(response.status).to eq(200)
+    expect(response.parsed_body["summary"]).to include(
+      "billed"=>370_000,"event_fee"=>50_000,"payment_received"=>200_000,"other_income"=>150_000,
+      "received"=>350_000,"expense_value"=>80_000,"credit_offset"=>50_000,
+      "cash_expense"=>30_000,"cash_net"=>320_000,"receivable"=>120_000)
+    success(p,"release",{visit_id:v.id,confirm_unpaid:true})
+    success(p,"pay",{visit_id:v.id,amount:120_000,payment_method:"transfer"})
+    expect(v.reload.status).to eq("paid")
+    success(p,"void_expense",{expense_id:p.expenses.first.id,reason:"Bản ghi chi sai"})
+    expect(v.reload).to have_attributes(status:"released",award_credit:0,paid_amount:320_000)
+    expect(v.balance).to eq(50_000)
+    get "#{base}/ponds/#{pond.id}/finance.csv",params:{tournament_id:t.id}
+    expect(response.status).to eq(200)
+    expect(response.body).to include("Cấn trừ")
+    get "/giai-dau/#{t.id}.json"
+    expect(response.parsed_body["can_manage"]).to eq(false)
+    expect(response.body).not_to include("Khách riêng","manual-award-test","award_credit","cash_net")
+    sign_in(other_owner)
+    get "#{base}/ponds/#{pond.id}/finance.json",params:{tournament_id:t.id}
+    expect(response.status).to eq(404)
+  end
+
 end

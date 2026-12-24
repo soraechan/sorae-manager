@@ -11,6 +11,7 @@ export const stamp = (date) => date ? new Intl.DateTimeFormat("vi-VN", {
   hour: "2-digit", minute: "2-digit", hourCycle: "h23"
 }).format(new Date(date)) : "—";
 export const minutesLeft = (end, now) => Math.ceil((new Date(end).getTime() - now) / 60000);
+export const duration = (minutes) => { const m=Math.max(0,Math.floor(minutes)); return m>=60?Math.floor(m/60)+"h"+(m%60?" "+String(m%60).padStart(2,"0")+"p":""):m+"p"; };
 export const formField = (name, label, type="text", options=null, extra={}) => ({name,label,type,options,...extra});
 export function seatRows(data, now) {
   const visits = new Map(data.visits.map(v => [v.seat,v]));
@@ -19,7 +20,7 @@ export function seatRows(data, now) {
     const number=i+1, visit=visits.get(number), booking=bookings.get(number);
     const left=visit?minutesLeft(visit.ends_at,now):null;
     const state=visit?(left<=0?"late":left<=data.profile.warning_minutes?"ending":"occupied"):booking?"reserved":"free";
-    return {number, visit, booking, state, time:visit?(left>0?left+"p":"Hết ca"):booking?clock(booking.arrival_at):"",
+    return {number, visit, booking, state, time:visit?(left>0?duration(left):left<0?"+"+duration(-left):"Hết ca"):booking?clock(booking.arrival_at):"",
       label:"Ô "+number+" – "+({late:"Hết ca",ending:"Sắp hết ca",occupied:"Đang câu",reserved:"Đặt trước",free:"Trống"}[state])};
   });
 }

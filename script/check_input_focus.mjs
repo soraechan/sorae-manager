@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import {money, localDate, stamp, seatRows, activeCatalog, formField as field, makeRequest} from "../assets/javascripts/discourse/lib/manager-format.js";
+import {money, localDate, stamp, duration, seatRows, activeCatalog, formField as field, makeRequest} from "../assets/javascripts/discourse/lib/manager-format.js";
 
 const source=fs.readFileSync(new URL("../assets/javascripts/discourse/components/sorae-manager.gjs",import.meta.url),"utf8");
 assert.match(source,/\{\{#each this\.fields key="key" as \|f\|\}\}/,"Field loop must use stable form+field keys; otherwise every keystroke replaces focused DOM");
@@ -20,7 +20,7 @@ const js=source.replace(/^import .*;\s*$/gm,"")
   .replace(/@(tracked|action)\s+/g,"")
   .replace("export default class","return class");
 class Component { constructor(args){this.args=args;} willDestroy(){} }
-const Manager=new Function("Component","money","localDate","stamp","seatRows","activeCatalog","field","makeRequest",js)(Component,money,localDate,stamp,seatRows,activeCatalog,field,makeRequest);
+const Manager=new Function("Component","money","localDate","stamp","duration","seatRows","activeCatalog","field","makeRequest",js)(Component,money,localDate,stamp,duration,seatRows,activeCatalog,field,makeRequest);
 globalThis.window={confirm:()=>true};
 globalThis.requestAnimationFrame=()=>0;
 const m=new Manager({model:{ponds:[]}});
@@ -30,9 +30,9 @@ m.data={pond:{id:1},profile:{seat_count:45,warning_minutes:15,revision:1},
   products:[{id:1,category_id:1,name:"Cơm rang",unit:"Suất",price:30000,active:true},{id:2,category_id:2,name:"Trà",unit:"Cốc",price:10000,active:true}],
   plans:[{id:1,name:"Ca",minutes:360,price:200000,active:true}],
   customers:[{id:1,name:"Nguyễn Văn An",phone:"0900000000",active:true},{id:2,name:"Bình",active:true}],
-  visits:[{id:3,seat:1,ends_at:"2027-01-01T00:00:00Z",subtotal:300000,lines:[],catches:[]}],
-  bookings:[], summary:{paid:0,unpaid:300000,occupied:1},live_events:[]};
-const ops=["new_pond","configure","save_category","save_product","save_plan","save_customer","book","cancel_booking","receive","extend","add_service","void_line","move","record_catch","void_catch","checkout","cancel_visit","add_expense","void_expense"];
+  visits:[{id:3,seat:1,started_at:"2026-12-24T00:00:00Z",ends_at:"2027-01-01T00:00:00Z",subtotal:300000,balance:300000,paid_amount:0,lines:[],catches:[]}],
+  bookings:[], summary:{paid:0,unpaid:300000,occupied:1},integration_available:true,full_integration_available:true,live_events:[{id:4,mode:"live",capacity:45,status:"open",ends_at:"2027-01-01T00:00:00Z",title:"Giải mẫu"}]};
+const ops=["new_pond","configure","save_category","save_product","save_plan","save_customer","book","move_booking","cancel_booking","receive","extend","edit_session","add_service","void_line","move","record_catch","void_catch","checkout","pay","release","link_tournament","link_history","cancel_visit","add_expense","void_expense","save_program_finance","add_income","void_income"];
 let checked=0;
 try {
   for(const op of ops){

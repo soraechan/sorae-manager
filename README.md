@@ -1,3 +1,15 @@
+# sorae-manager v0.3.0 Beta — điều hành tập trung và tài chính
+
+**Hướng dẫn hiện hành:** [NANG_CAP_0.3.0.md](NANG_CAP_0.3.0.md). Các phần bên dưới thuộc các bản trước, chỉ dùng tham khảo lịch sử.
+
+---
+
+# sorae-manager v0.2.0 Beta — tích hợp hai plugin
+
+**Hướng dẫn hiện hành:** [NANG_CAP_0.2.0.md](NANG_CAP_0.2.0.md). Nội dung phần dưới là tài liệu của bản trước, chỉ dùng tham khảo lịch sử; quyền quản trị, thao tác trả ô/thu tiền và liên kết giải đã đổi.
+
+---
+
 # SORAE MANAGER — Quản lý hồ câu v0.1.1 Beta
 
 Plugin Discourse riêng cho Sorae.VN, được phát triển ngày 24/12/2026 dựa trên mã nguồn **SORAE TRỰC TIẾP v0.1.26 Beta** (sorae-giai-dau). Không chép đè hay sửa plugin giải đấu. Đây là bản Beta nghiệp vụ quản lý hằng ngày, chưa được kiểm chứng end-to-end trên máy chủ Discourse thật.

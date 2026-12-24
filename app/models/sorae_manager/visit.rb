@@ -8,6 +8,13 @@ module ::SoraeManager
     has_many :lines, class_name: "SoraeManager::Line"
     has_many :catches, class_name: "SoraeManager::Catch"
 
+    has_many :payments, class_name: "SoraeManager::Payment"
+    has_many :tournament_links, class_name: "SoraeManager::TournamentVisit"
+
+    def balance
+      calculate_total - discount - paid_amount - award_credit
+    end
+
     def active_lines
       lines.where(voided_at: nil)
     end

@@ -4,6 +4,7 @@ require "csv"
 require "securerandom"
 require_relative "../../../lib/sorae_manager/operations"
 require_relative "../../../lib/sorae_manager/presenter"
+require_relative "../../../lib/sorae_manager/finance_report"
 
 module ::SoraeManager
   class ManagerController < ::ApplicationController
@@ -11,7 +12,7 @@ module ::SoraeManager
     requires_login
     before_action :privacy
     before_action :authorize!
-    before_action :load_pond, only: [:show, :activate, :command, :report, :customer_history]
+    before_action :load_pond, only: [:show, :activate, :command, :report, :finance, :customer_history]
 
     rescue_from RuleError do |e|
       render json: { errors: [e.message] }, status: e.is_a?(Conflict) ? :conflict : :unprocessable_entity
@@ -41,15 +42,15 @@ module ::SoraeManager
       pond = nil
       current_user.with_lock do
         authorize!
-        existing = owned_ponds.where("lower(name) = lower(?)", name).first
+        existing = own_ponds.where("lower(name) = lower(?)", name).first
         if existing
           raise RuleError, "Tên hồ đã tồn tại. Chọn hồ có sẵn hoặc nhập tên cơ sở khác." unless existing.address == address
           pond = existing
         else
-          raise RuleError, "Đã đạt giới hạn 100 hồ." if owned_ponds.count >= 100
+          raise RuleError, "Đã đạt giới hạn 100 hồ." if own_ponds.count >= 100
           base = name.tr("đĐ","dD").parameterize.sub(/\Aho-cau-/, "")[0, 115].presence || "sorae"
           slug = "ho-cau-#{base}-#{SecureRandom.hex(6)}"
-          pond = owned_ponds.create!(name: name, address: address, slug: slug)
+          pond = own_ponds.create!(name: name, address: address, slug: slug)
         end
       end
       render json: { ponds: pond_rows, pond_id: pond.id }, status: :created
@@ -122,6 +123,39 @@ module ::SoraeManager
       end
     end
 
+    def finance
+      p = Profile.find_by!(pond_id: @pond.id)
+      raw_id = params[:tournament_id].presence
+      raise RuleError, "Mã chương trình không hợp lệ." if raw_id && !/\A\d{1,15}\z/.match?(raw_id.to_s)
+      from = params[:from].presence
+      to = params[:to].presence
+      period = nil
+      if from || to
+        raise RuleError, "Nhập đủ ngày bắt đầu và kết thúc." unless from && to && /\A\d{4}-\d{2}-\d{2}\z/.match?(from.to_s) && /\A\d{4}-\d{2}-\d{2}\z/.match?(to.to_s)
+        begin
+          first, last = Date.iso8601(from), Date.iso8601(to)
+          raise RuleError, "Khoảng ngày không hợp lệ (tối đa 366 ngày)." unless first.year.between?(2000,2100) && last.year.between?(2000,2100) && (last-first).between?(0,365)
+          zone = Time.find_zone!(Presenter::ZONE)
+          period = first.in_time_zone(zone)...(last+1).in_time_zone(zone)
+        rescue Date::Error, ArgumentError
+          raise RuleError, "Ngày không hợp lệ."
+        end
+      end
+      # Entire lifetime is supported for a selected event; whole-pond default is today.
+      period ||= Presenter.new(p).range(Presenter.new(p).today) unless raw_id
+      pages = %i[page ledger_page].map { |k| params[k].to_i.clamp(1,100_000) }
+      p.with_lock do
+        authorize_pond!
+        report = FinanceReport.new(p, tournament_id: raw_id, period: period)
+        if request.format.csv?
+          csv = CSV.generate { |out| report.export.each { |r| out << r.map { |v| safe_csv_cell(v) } } }
+          send_data "\uFEFF" + csv, filename: "sorae-doi-soat-#{@pond.id}-#{raw_id || 'all'}.csv", type: "text/csv; charset=utf-8"
+        else
+          render json: report.data(*pages)
+        end
+      end
+    end
+
     def customer_history
       p = Profile.find_by!(pond_id: @pond.id)
       page = params[:page].to_i.clamp(1, 100_000)
@@ -150,8 +184,12 @@ module ::SoraeManager
       raise RuleError, "Cần cài SORAE TRỰC TIẾP v0.1.26 (hoặc bản tương thích) trước." unless ::SoraeManager.live_available?
     end
 
-    def owned_ponds
+    def own_ponds
       ::SoraeTournaments::Pond.where(owner_id: current_user.id)
+    end
+
+    def owned_ponds
+      current_user.admin? ? ::SoraeTournaments::Pond.all : own_ponds
     end
 
     def pond_rows

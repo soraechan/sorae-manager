@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { money, localDate, minutesLeft, seatRows, activeCatalog, makeRequest } from "../assets/javascripts/discourse/lib/manager-format.js";
+import { money, localDate, duration, minutesLeft, seatRows, activeCatalog, makeRequest } from "../assets/javascripts/discourse/lib/manager-format.js";
 
 const now=Date.parse("2026-12-24T06:00:00Z");
 const data={profile:{seat_count:45,warning_minutes:15},visits:[
@@ -20,4 +20,9 @@ const req=makeRequest("add_service",payload,3,"key");
 assert.deepEqual(JSON.parse(req.payload),payload);
 assert.equal(req.revision,3);
 assert.equal(req.request_key,"key");
-console.log("PASS: 11 client assertions (seats, time zone, catalog visibility, money, request serialization)");
+assert.equal(duration(300),"5h");
+assert.equal(duration(270),"4h 30p");
+assert.equal(duration(125),"2h 05p");
+assert.equal(duration(15),"15p");
+assert.equal(seatRows(data,now)[2].time,"+10p");
+console.log("PASS: 16 client assertions (seats, time zone, catalog visibility, money, request serialization)");
