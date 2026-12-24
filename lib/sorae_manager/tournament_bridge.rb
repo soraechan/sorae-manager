@@ -128,7 +128,7 @@ module ::SoraeManager
           visit.lines.create!(kind: "event_fee", name: "Phí giải: #{t.title}"[0,120], unit: "Lượt", unit_price: surcharge, quantity: 1)
         end
         if row
-          row.update!(occupied: true, reserved: false, angler_label: nil, checked_in_at: visit.started_at,
+          row.update!(occupied: true, reserved: false, angler_label: visit.guest_name&.slice(0,50), checked_in_at: visit.started_at,
             checked_out_at: nil, session_starts_at: visit.started_at, session_ends_at: visit.ends_at, updated_by_id: actor.id,
             reservation_name: nil, reservation_at: nil, reservation_note: nil)
           t.update!(manual_count: [t.manual_count, t.seat_assignments.booked.count].max)
@@ -150,6 +150,12 @@ module ::SoraeManager
       end
     end
 
+    def self.edit_guest!(visit, actor)
+      with_link(visit) do |t, link, row|
+        row&.update!(angler_label: visit.guest_name&.slice(0,50), updated_by_id: actor.id)
+      end
+    end
+
     def self.extend!(visit, new_end, actor)
       with_link(visit) do |t, link, row|
         next unless row
@@ -163,7 +169,7 @@ module ::SoraeManager
         require!(row && !t.competition?, "Không đổi ô trong lượt đã liên kết giải đấu.")
         require!(number <= t.capacity && !t.seat_assignments.booked.exists?(seat: number), "Ô đích giải đang bận.")
         target = t.seat_assignments.find_or_initialize_by(seat: number)
-        target.update!(occupied: true, reserved: false, angler_label: nil, checked_in_at: visit.started_at,
+        target.update!(occupied: true, reserved: false, angler_label: visit.guest_name&.slice(0,50), checked_in_at: visit.started_at,
           checked_out_at: nil, session_starts_at: visit.started_at, session_ends_at: visit.ends_at, updated_by_id: actor.id)
         row.update!(occupied: false, checked_out_at: Time.current, session_starts_at: nil, session_ends_at: nil, angler_label: nil, updated_by_id: actor.id)
         log!(t, "move", link.seat, actor, visit.started_at, visit.ends_at, number)

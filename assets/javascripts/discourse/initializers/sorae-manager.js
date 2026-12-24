@@ -1,3 +1,4 @@
+import SoraeManager from "../components/sorae-manager";
 import { withPluginApi } from "discourse/lib/plugin-api";
 
 export default {
@@ -7,6 +8,7 @@ export default {
     if (!settings.sorae_manager_enabled) {
       return;
     }
+    container.register("component:sorae-manager-seat-shared", SoraeManager);
     withPluginApi("1.2.0", (api) => {
       const user = api.getCurrentUser();
       if (user?.sorae_manager_allowed && typeof api.addCommunitySectionLink === "function") {

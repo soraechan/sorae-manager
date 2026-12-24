@@ -96,3 +96,34 @@
     .sm-kpis strong { font-size: 1rem; }
   }
 }
+
+/* 0.4.0 – shared seat panel, scoped to Manager (including embedded board). */
+.sm-shell {
+  .sm-embedded-workspace { display:block; }
+  &.sm-embedded { width:100%; margin:0; padding:0; }
+  &.sm-embedded .sm-panel { margin:0 0 .45rem; padding:.5rem; }
+  .sm-clock-form { max-width:520px; margin:.6rem auto; }
+  .sm-clock-form fieldset { grid-template-columns:repeat(2,minmax(0,1fr)); gap:.45rem; }
+  .sm-wide { grid-column:1/-1; min-width:0; }
+  .sm-form [hidden] { display:none!important; }
+  .sm-form .sm-groups { display:flex; flex-wrap:wrap; gap:.3rem; margin-bottom:.5rem; }
+  .sm-form .sm-service-picker { max-height:55vh; overflow:auto; }
+  .sm-form .sm-service-picker .sm-total { position:sticky; bottom:0; background:var(--secondary); }
+  .sm-form .sm-service-picker .sm-row { gap:.3rem; }
+  .sm-form .sm-service-picker .sm-row .btn { min-width:40px; min-height:40px; }
+  .sm-three { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.4rem; padding:.5rem 0; }
+  .sm-three > div { display:flex; flex-direction:column; }
+  .sm-three b { font-size:1.13rem; font-variant-numeric:tabular-nums; }
+  .sm-actions.sm-icons { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .sm-actions.sm-icons .btn { white-space:normal; min-height:44px; padding:.4rem .2rem; }
+  .sm-person { padding:.55rem; border-radius:.4rem; background:var(--primary-very-low); }
+  .sm-bill-v040 { border-top:2px solid var(--primary-low-mid); padding-top:.6rem; }
+  .sm-bill-v040 h4 { margin:.5rem 0 .1rem; padding:.3rem 0; border-bottom:1px solid var(--primary-low); }
+  .sm-fin-summary { background:var(--primary-very-low); border-radius:.4rem; padding:.5rem; margin:.45rem 0; }
+  .sm-fin-total b { font-size:1.35rem; color:var(--tertiary); font-variant-numeric:tabular-nums; }
+  .sm-fin-paid b,.sm-settled strong { color:#229b64; font-size:1.25rem; }
+  .sm-fin-credit b { color:#b18836; }
+  .sm-due strong { color:#d88a32; font-size:1.6rem; }
+  .sm-fin-summary .sm-total { border-top:2px solid var(--primary-low-mid); margin-top:.4rem; padding:.6rem 0; }
+  .sm-bill-toggle { text-align:left; }
+}

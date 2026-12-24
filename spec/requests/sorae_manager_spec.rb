@@ -225,11 +225,11 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     expect(t).to have_attributes(pond_id: pond.id, owner_id: owner.id, capacity: p.seat_count, manager_managed: true)
     post "/giai-dau/#{t.id}/transition.json", params: { target: "running" }
     expect(response.status).to eq(200)
-    success(p, "receive", { seat: 1, plan_id: plan.id, tournament_id: t.id, guest_name: "Khách riêng", paid_now: true, payment_method: "cash", fee_mode: "surcharge", surcharge: 20_000 })
+    success(p, "receive", { seat: 1, plan_id: plan.id, tournament_id: t.id, guest_name: "Khách riêng", guest_phone:"0912345678", paid_now: true, payment_method: "cash", fee_mode: "surcharge", surcharge: 20_000 })
     v = p.visits.last
     expect(v.balance).to eq(0)
     expect(v.paid_amount).to eq(320_000)
-    expect(t.seat_assignments.find_by!(seat: 1)).to have_attributes(occupied: true, angler_label: nil)
+    expect(t.seat_assignments.find_by!(seat: 1)).to have_attributes(occupied: true, angler_label: "Khách riêng")
     command(p, "move", { visit_id: v.id, seat: 2 })
     expect(response.status).to eq(422)
     post "/giai-dau/#{t.id}/seat-status.json", params: { seat: 1, seat_action: "check_out" }
@@ -244,11 +244,20 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     expect(response.parsed_body["visits"].first["fish_count"]).to eq(1)
     get "/giai-dau/#{t.id}.json"
     expect(response.parsed_body["can_manage"]).to eq(false)
-    expect(response.body).not_to include("Khách riêng", "paid_amount", "manager_visit_id")
+    expect(response.parsed_body["seats"].first["public_angler"]).to eq("Khách riêng")
+    expect(response.body).not_to include("0912345678", "guest_phone", "paid_amount", "manager_visit_id")
+    success(p, "edit_guest", {visit_id:v.id, guest_name:"Anh Cường", guest_phone:"0912345678"})
+    get "/giai-dau/#{t.id}.json"
+    expect(response.parsed_body["history"].first["public_angler"]).to eq("Anh Cường")
+    expect(response.body).not_to include("0912345678", "guest_phone")
     get "/giai-dau/#{t.id}.json", params: { manager_pond_id: pond.id }
     expect(response.parsed_body["can_manage"]).to eq(true)
     success(p, "release", { visit_id: v.id })
     expect(t.seat_assignments.find_by!(seat: 1).occupied?).to eq(false)
+    success(p,"receive",{seat:1,plan_id:plan.id,tournament_id:t.id,guest_name:"Khách mới",fee_mode:"base"})
+    get "/giai-dau/#{t.id}.json"
+    expect(response.parsed_body["seats"].first["public_angler"]).to eq("Khách mới")
+    expect(response.parsed_body["history"].first["public_angler"]).to eq("Anh Cường")
     sign_in(other_owner)
     get "/giai-dau/#{t.id}.json", params: { manager_pond_id: pond.id }
     expect(response.status).to eq(404)
@@ -313,6 +322,27 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     sign_in(other_owner)
     get "#{base}/ponds/#{pond.id}/finance.json",params:{tournament_id:t.id}
     expect(response.status).to eq(404)
+  end
+
+  it "adds a multi-item cart atomically and retains visit clocks, phone and prior price" do
+    sign_in(owner)
+    p=activate(pond_for(owner,"batch-040"))
+    cat, product, plan=catalog(p,10_000)
+    success(p,"save_product",{category_id:cat.id,name:"Cơm",price:35_000,unit:"Suất",active:true})
+    food=p.products.find_by!(name:"Cơm")
+    now=Time.current.in_time_zone("Asia/Ho_Chi_Minh")
+    success(p,"receive",{seat:1,plan_id:plan.id,guest_name:"Anh Cường",guest_phone:"0912345678",
+      started_at:(now-5.minutes).strftime("%Y-%m-%dT%H:%M"),ends_at:(now+5.hours).strftime("%Y-%m-%dT%H:%M"),fee_mode:"base"})
+    v=p.visits.last
+    key,rev=SecureRandom.uuid,p.reload.revision
+    batch={visit_id:v.id,items:[{product_id:product.id,quantity:2},{product_id:food.id,quantity:1}]}
+    2.times { success(p,"add_services",batch,key:key,revision:rev) }
+    expect(v.active_lines.where(kind:"service").count).to eq(2)
+    expect(v.balance).to eq(355_000)
+    command(p,"add_services",{visit_id:v.id,items:[{product_id:product.id,quantity:1},{product_id:99999999,quantity:1}]})
+    expect(response.status).to eq(404)
+    expect(v.active_lines.where(kind:"service").count).to eq(2)
+    expect(v.reload.guest_phone).to eq("0912345678")
   end
 
 end

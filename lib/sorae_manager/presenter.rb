@@ -41,7 +41,7 @@ module ::SoraeManager
         tournament_id: link&.tournament_id, tournament_active: link.present? && link.released_at.nil?,
         balance: v.status == "cancelled" ? 0 : fee + event_fee + service - v.discount - v.paid_amount - v.award_credit,
         id: v.id, seat: v.seat, initial_seat: v.initial_seat, customer_id: v.customer_id,
-        guest_name: v.guest_name, started_at: v.started_at.iso8601, ends_at: v.ends_at.iso8601,
+        guest_name: v.guest_name, guest_phone: v.guest_phone || v.customer&.phone, started_at: v.started_at.iso8601, ends_at: v.ends_at.iso8601,
         closed_at: v.closed_at&.iso8601, status: v.status, note: v.note, fee: fee, event_fee: event_fee, service: service, award_credit: v.award_credit,
         subtotal: fee + event_fee + service, paid_amount: v.paid_amount, discount: v.discount, payment_method: v.payment_method, payment_note: v.payment_note,
         fish_count: catches.reject(&:voided_at).sum(&:quantity) + live_fish,
@@ -61,7 +61,7 @@ module ::SoraeManager
       events = ::SoraeTournaments::Tournament.where(pond_id: @p.pond_id, owner_id: @p.pond.owner_id, deleted_at: nil)
         .order(Arel.sql("CASE WHEN status IN ('open','running','settling') THEN 0 ELSE 1 END"), starts_at: :desc).limit(100).map do |t|
           policy = policies[t.id]
-          t.slice(:id, :title, :status, :program_kind, :public_slug, :starts_at, :ends_at, :mode, :capacity, :fee_vnd).merge(
+          t.slice(:id, :title, :status, :program_kind, :public_slug, :starts_at, :ends_at, :mode, :capacity, :fee_vnd).merge(competition: t.competition?,
             fee_mode: policy&.fee_mode || "base", surcharge: policy&.surcharge || 0, budget: policy&.budget || 0)
         end
       {

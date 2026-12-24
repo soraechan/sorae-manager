@@ -1,3 +1,9 @@
+# sorae-manager v0.4.0 Beta
+
+**Hướng dẫn hiện hành:** [NANG_CAP_0.4.0.md](NANG_CAP_0.4.0.md). Các phần dưới thuộc phiên bản cũ.
+
+---
+
 # sorae-manager v0.3.0 Beta — điều hành tập trung và tài chính
 
 **Hướng dẫn hiện hành:** [NANG_CAP_0.3.0.md](NANG_CAP_0.3.0.md). Các phần bên dưới thuộc các bản trước, chỉ dùng tham khảo lịch sử.

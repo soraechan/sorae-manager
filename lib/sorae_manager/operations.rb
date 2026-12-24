@@ -13,7 +13,7 @@ module ::SoraeManager
   class Operations
     MAX_MONEY = 100_000_000
     ACTIONS = %w[configure save_category save_product save_plan save_customer
-      book move_booking cancel_booking receive extend edit_session add_service void_line move record_catch void_catch
+      book move_booking cancel_booking receive extend edit_session edit_guest add_service add_services void_line move record_catch void_catch
       checkout pay release link_tournament link_history cancel_visit add_expense void_expense save_program_finance add_income void_income].freeze
 
     def initialize(profile, actor, payload)
@@ -192,10 +192,14 @@ module ::SoraeManager
       free_seat!(n, allow_booking: booking.present?)
       plan = item(@p.plans.where(active: true), "plan_id")
       c = booking ? booking.customer : customer
-      label = booking ? booking.guest_name : (c&.name || str("guest_name", 120))
+      label = booking ? booking.guest_name : (str("guest_name", 120) || c&.name)
       now = Time.current
-      visit = @p.visits.create!(seat: n, initial_seat: n, customer: c, guest_name: label,
-        started_at: now, ends_at: now + plan.minutes.minutes, note: str("note", 500))
+      start_at = @data["started_at"].present? ? local_time("started_at") : now
+      end_at = @data["ends_at"].present? ? local_time("ends_at") : start_at + plan.minutes.minutes
+      check!(start_at <= now + 60 && end_at > start_at && end_at - start_at <= 7.days, "Giờ nhận/kết thúc không hợp lệ.")
+      phone = @data.key?("guest_phone") ? str("guest_phone", 40).to_s : c&.phone
+      visit = @p.visits.create!(seat: n, initial_seat: n, customer: c, guest_name: label, guest_phone: phone,
+        started_at: start_at, ends_at: end_at, note: str("note", 500))
       add_plan!(visit, plan)
       event_id = optional_id("tournament_id") || booking&.tournament_id
       check!(!booking&.tournament_id || event_id == booking.tournament_id, "Ô đặt giải phải nhận đúng chương trình.")
@@ -234,6 +238,36 @@ module ::SoraeManager
       reason = str("reason", 250, required: true)
       v.update!(started_at: start_at, ends_at: end_at)
       { visit_id: v.id, before: before, after: v.slice(:started_at,:ends_at), reason: reason }
+    end
+
+    # Update the visit snapshot, not the customer's reusable address book.
+    def edit_guest
+      v = open_visit
+      c = customer
+      check!(v.customer_id == c&.id || @data["confirm_customer_change"] == true, "Xác nhận đổi liên kết khách hàng.")
+      label = str("guest_name", 120)
+      phone = str("guest_phone", 40).to_s
+      before = v.slice(:guest_name, :customer_id)
+      v.update!(guest_name: label, guest_phone: phone, customer: c)
+      TournamentBridge.edit_guest!(v, @actor)
+      { visit_id: v.id, before: before, after: v.slice(:guest_name, :customer_id) }
+    end
+
+    # One command, profile lock, one idempotency key; invalid item rolls back all.
+    def add_services
+      v = open_visit
+      rows = @data["items"]
+      check!(rows.is_a?(Array) && rows.length.between?(1, 100) && rows.all? { |r| r.is_a?(Hash) }, "Chọn từ 1 đến 100 sản phẩm.")
+      check!(rows.map { |r| r["product_id"].to_s }.uniq.length == rows.length, "Sản phẩm bị trùng.")
+      check!(v.lines.count + rows.length <= 2000, "Hóa đơn đã đạt giới hạn dòng.")
+      original = @data
+      result = rows.map do |r|
+        @data = { "visit_id" => v.id, "product_id" => r["product_id"], "quantity" => r["quantity"] }
+        add_service
+      end
+      { visit_id: v.id, lines: result }
+    ensure
+      @data = original if original
     end
 
     def add_service
