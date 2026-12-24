@@ -4,7 +4,6 @@ import { action } from "@ember/object";
 import { on } from "@ember/modifier";
 import { fn } from "@ember/helper";
 import { ajax } from "discourse/lib/ajax";
-import { getOwner } from "@ember/application";
 import { clock } from "../lib/manager-format";
 import { money, localDate, stamp, duration, seatRows, activeCatalog, formField as field, makeRequest } from "../lib/manager-format";
 
@@ -64,7 +63,7 @@ export default class SoraeManager extends Component {
   refreshing=false;
   reportAfterReceive=false;
   get embedded(){return Boolean(this.args.embedded);}
-  get liveWeighComponent(){return getOwner(this).factoryFor("component:sorae-live-weigh-shared")?.class;}
+  get liveWeighComponent(){return globalThis[Symbol.for("vn.sorae.component.sorae-live-weigh-shared")];}
   get compactCustomer(){return ["receive","edit_guest"].includes(this.form?.op)&&!(this.form.op==="receive"&&this.booking);}
   get guestSuggestions(){
     if(!this.compactCustomer||this.draft.customer_id)return [];

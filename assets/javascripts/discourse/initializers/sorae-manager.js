@@ -8,7 +8,9 @@ export default {
     if (!settings.sorae_manager_enabled) {
       return;
     }
-    container.register("component:sorae-manager-seat-shared", SoraeManager);
+    // Discourse passes a lookup-only container to this initializer.
+    // Share only the component class, never user data, without registering it in Ember.
+    globalThis[Symbol.for("vn.sorae.component.sorae-manager-seat-shared")] = SoraeManager;
     withPluginApi("1.2.0", (api) => {
       const user = api.getCurrentUser();
       if (user?.sorae_manager_allowed && typeof api.addCommunitySectionLink === "function") {
