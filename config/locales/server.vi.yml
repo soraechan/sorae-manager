@@ -2,3 +2,4 @@ vi:
   site_settings:
     sorae_manager_enabled: "Bật SORAE quản lý hồ câu; cần SORAE TRỰC TIẾP v0.1.27 để liên kết giải."
     sorae_manager_owner_group: "Tên nội bộ nhóm chủ hồ (mặc định chu-ho-cau); quản trị viên có quyền truy cập."
+    sorae_manager_allowed_groups: "Chọn các nhóm được dùng Manager. Nếu để trống, dùng cài đặt nhóm cũ. Admin luôn được truy cập."

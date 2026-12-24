@@ -345,4 +345,77 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     expect(v.reload.guest_phone).to eq("0912345678")
   end
 
+  it "uses one cash entry for a deposit, rejects overlapping reservations, and credits the visit" do
+    sign_in(owner)
+    p = activate(pond_for(owner, "calendar041"))
+    _, _, plan = catalog(p)
+    now = Time.current.in_time_zone("Asia/Ho_Chi_Minh").change(sec: 0)
+    a = (now + 5.minutes).strftime("%Y-%m-%dT%H:%M")
+    b = (now + 6.hours).strftime("%Y-%m-%dT%H:%M")
+    payload = { seat: 1, plan_id: plan.id, arrival_at: a, ends_at: b, guest_name: "Anh Cường", deposit_amount: 50_000, payment_method: "cash" }
+    key = SecureRandom.uuid
+    rev = p.reload.revision
+    success(p, "book_calendar", payload, key: key, revision: rev)
+    success(p, "book_calendar", payload, key: key, revision: rev)
+    expect(p.incomes.sum(:amount)).to eq(50_000)
+    command(p, "book_calendar", payload)
+    expect(response.status).to eq(422)
+    success(p, "receive", { seat: 1, booking_id: p.bookings.first.id, plan_id: plan.id, payment_method: "cash", paid_now: true })
+    v = p.visits.first
+    expect(v.deposit_credit).to eq(50_000)
+    expect(v.paid_amount).to eq(250_000)
+    expect(v.balance).to eq(0)
+  end
+
+  it "allocates installment debt receipts once and never treats debt reductions as cash" do
+    sign_in(owner)
+    p = activate(pond_for(owner, "debt041"))
+    success(p, "save_customer", { name: "Anh Cường", active: true })
+    c = p.customers.first
+    success(p, "customer_debt_adjust", { customer_id: c.id, target: 120_000, reason: "Nợ cũ" })
+    success(p, "customer_debt_pay", { customer_id: c.id, amount: 50_000, payment_method: "cash" })
+    success(p, "customer_debt_adjust", { customer_id: c.id, target: 20_000, reason: "Miễn giảm" })
+    expect(p.manual_debts.first.balance).to eq(20_000)
+    expect(p.incomes.sum(:amount)).to eq(50_000)
+    success(p, "customer_debt_pay", { customer_id: c.id, amount: 20_000, payment_method: "transfer" })
+    expect(p.manual_debts.first.balance).to eq(0)
+    expect(p.incomes.sum(:amount)).to eq(70_000)
+  end
+
+  it "updates retained fish stock and settles the negotiated wholesale price without double cash" do
+    sign_in(owner)
+    p = activate(pond_for(owner, "fish041"))
+    success(p, "save_fish_type", { name: "Chép", buy_price: 30_000, wholesale_price: 40_000, retail_price: 50_000, buy_active: true })
+    f = p.fish_types.first
+    success(p, "fish_document", { kind: "buy", mode: "trang", items: [{ fish_type_id: f.id, kg: "10.250", price: 30_000 }], settle: "cash" })
+    expect(f.reload.stock_grams).to eq(10_250)
+    expect(f.stock_cost).to eq(307_500)
+    expect(p.expenses.sum(:amount)).to eq(307_500)
+    success(p, "fish_document", { kind: "sell", mode: "wholesale", items: [{ fish_type_id: f.id, kg: "5.250", price: 40_000 }], final_total: 200_000, reason: "Thỏa thuận", settle: "transfer", paid: 100_000 })
+    doc = p.fish_documents.order(:id).last
+    expect(f.reload.stock_grams).to eq(5_000)
+    expect(f.stock_cost).to eq(150_000)
+    expect(doc.balance).to eq(100_000)
+    key = SecureRandom.uuid
+    rev = p.reload.revision
+    payload = { document_id: doc.id, amount: 100_000, payment_method: "cash" }
+    success(p, "fish_settlement", payload, key: key, revision: rev)
+    success(p, "fish_settlement", payload, key: key, revision: rev)
+    expect(doc.reload.balance).to eq(0)
+    expect(p.incomes.sum(:amount)).to eq(200_000)
+  end
+
+  it "keeps closing snapshots and rejects another owner's business report" do
+    sign_in(owner)
+    p = activate(pond_for(owner, "close041"))
+    day = Time.current.in_time_zone("Asia/Ho_Chi_Minh").to_date.iso8601
+    success(p, "close_day", { day: day, confirmed: true })
+    command(p, "close_day", { day: day, confirmed: true })
+    expect(response.status).to eq(422)
+    expect(p.day_closes.count).to eq(1)
+    sign_in(other_owner)
+    get "#{base}/ponds/#{p.pond_id}/business.json"
+    expect(response.status).to eq(404)
+  end
+
 end

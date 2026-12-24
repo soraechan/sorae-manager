@@ -33,7 +33,7 @@ for file in ROOT.glob("assets/javascripts/discourse/**/*"):
 for path in ROOT.glob("config/**/*.yml"):
     yaml.safe_load(path.read_text());check(True, f"{path.name}: valid YAML")
 
-ops=read("lib/sorae_manager/operations.rb")
+ops=read("lib/sorae_manager/operations.rb")+"\n"+read("lib/sorae_manager/business_operations.rb")
 controller=read("app/controllers/sorae_manager/manager_controller.rb")
 migration="\n".join(p.read_text() for p in sorted((ROOT/"db/migrate").glob("*.rb")))
 client=read("assets/javascripts/discourse/components/sorae-manager.gjs")

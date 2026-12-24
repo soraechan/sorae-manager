@@ -2,3 +2,4 @@ en:
   site_settings:
     sorae_manager_enabled: "Enable Sorae Manager; SORAE Live v0.1.27 is required for linked programs."
     sorae_manager_owner_group: "Exact pond owner group name; administrators also have access."
+    sorae_manager_allowed_groups: "Allowed Manager groups. Empty uses the legacy group setting; admins retain access."

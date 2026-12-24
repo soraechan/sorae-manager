@@ -12,7 +12,7 @@ module ::SoraeManager
     has_many :tournament_links, class_name: "SoraeManager::TournamentVisit"
 
     def balance
-      calculate_total - discount - paid_amount - award_credit
+      calculate_total - discount - paid_amount - award_credit - deposit_credit - fish_credit - debt_waiver
     end
 
     def active_lines

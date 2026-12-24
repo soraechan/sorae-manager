@@ -5,16 +5,21 @@ require "json"
 require "date"
 require "time"
 require_relative "tournament_bridge"
+require_relative "business_operations"
+require_relative "business_report"
 
 module ::SoraeManager
   class RuleError < StandardError; end
   class Conflict < RuleError; end
 
   class Operations
+    include BusinessOperations
     MAX_MONEY = 100_000_000
     ACTIONS = %w[configure save_category save_product save_plan save_customer
       book move_booking cancel_booking receive extend edit_session edit_guest add_service add_services void_line move record_catch void_catch
-      checkout pay release link_tournament link_history cancel_visit add_expense void_expense save_program_finance add_income void_income].freeze
+      checkout pay release link_tournament link_history cancel_visit add_expense void_expense save_program_finance add_income void_income
+      rename_pond archive_pond restore_pond batch_release close_day customer_debt_pay customer_debt_adjust
+      save_fish_type fish_document fish_settlement book_calendar].freeze
 
     def initialize(profile, actor, payload)
       @p = profile
@@ -25,6 +30,7 @@ module ::SoraeManager
     # Caller holds the profile row lock and wraps the command + audit in the same transaction.
     def execute!(operation)
       check!(ACTIONS.include?(operation), "Thao tác không hợp lệ.")
+      check!(!@p.archived_at || operation == "restore_pond", "Hồ đã lưu trữ; khôi phục trước khi sửa.")
       send(operation)
     end
 
@@ -89,7 +95,7 @@ module ::SoraeManager
 
     def free_seat!(number, allow_booking: false)
       check!(!@p.visits.where(seat: number, status: "open").exists?, "Ô đã có khách.")
-      check!(allow_booking || !@p.bookings.where(seat: number, status: "reserved").exists?, "Ô đã đặt trước.")
+      check!(allow_booking || !@p.bookings.where(seat: number, status: "reserved", ends_at: nil).exists?, "Ô đã đặt trước.")
     end
 
     def configure
@@ -152,6 +158,7 @@ module ::SoraeManager
     def book
       n = seat
       free_seat!(n)
+      check!(!@p.bookings.where(seat: n,status: "reserved").exists?, "Ô có lịch đặt trước.")
       arrival = local_time("arrival_at")
       check!(arrival >= 5.minutes.ago && arrival <= 90.days.from_now, "Giờ đặt ô phải trong 90 ngày tới.")
       c = customer
@@ -162,10 +169,41 @@ module ::SoraeManager
       { booking_id: r.id, seat: n }
     end
 
+    def calendar_conflict!(number, start_at, end_at, except: nil)
+      scope = @p.bookings.where(seat: number,status: "reserved")
+      scope = scope.where.not(id: except) if except
+      check!(!scope.where("ends_at IS NULL OR (arrival_at < ? AND ends_at > ?)",end_at,start_at).exists?, "Trùng lịch đặt ô.")
+    end
+
+    def book_calendar
+      n = seat
+      arrival = local_time("arrival_at")
+      plan = item(@p.plans.where(active: true),"plan_id")
+      ending = @data["ends_at"].present? ? local_time("ends_at") : arrival + plan.minutes.minutes
+      check!(arrival >= 5.minutes.ago && arrival <= 90.days.from_now && ending > arrival && ending-arrival <= 7.days,"Khoảng giờ đặt không hợp lệ.")
+      calendar_conflict!(n,arrival,ending)
+      check!(!@p.visits.where(seat: n,status: "open").where("started_at < ? AND ends_at > ?",ending,arrival).exists?, "Ô đang có ca câu trùng lịch.")
+      c = customer
+      deposit = @data["deposit_amount"].present? ? int("deposit_amount",0,plan.price) : 0
+      method = cash_method
+      r = @p.bookings.create!(seat: n,customer: c,guest_name: c&.name || str("guest_name",120) || "Khách lẻ",
+        guest_phone: str("guest_phone",40) || c&.phone,arrival_at: arrival,ends_at: ending,plan_id: plan.id,
+        deposit_amount: deposit,deposit_method: method,tournament_id: optional_id("tournament_id"),note: str("note",500))
+      TournamentBridge.book!(@p,r,@actor)
+      business_cash!("in",deposit,"Đặt cọc ô #{n} ##{r.id}",ledger_reference("deposit",r.id),method,tournament_id: r.tournament_id) if deposit.positive?
+      { booking_id: r.id, seat: n, arrival_at: arrival.iso8601, ends_at: ending.iso8601, deposit: deposit }
+    end
+
     def move_booking
       r = item(@p.bookings.where(status: "reserved"), "booking_id")
       target = seat
-      free_seat!(target)
+      if r.ends_at
+        calendar_conflict!(target,r.arrival_at,r.ends_at,except: r.id)
+        check!(!@p.visits.where(seat: target,status: "open").where("started_at < ? AND ends_at > ?",r.ends_at,r.arrival_at).exists?,"Ô đang có ca câu trùng lịch.")
+      else
+        free_seat!(target)
+        check!(!@p.bookings.where(seat: target,status: "reserved").exists?, "Ô có lịch đặt trước.")
+      end
       TournamentBridge.move_booking!(@p, r, target, @actor)
       old = r.seat
       r.update!(seat: target)
@@ -175,8 +213,13 @@ module ::SoraeManager
     def cancel_booking
       r = item(@p.bookings.where(status: "reserved"), "booking_id")
       TournamentBridge.cancel_booking!(@p, r, @actor)
+      reason = str("reason",250,required: true)
+      if r.deposit_amount.positive?
+        check!(@data["refund_deposit"] == true, "Xác nhận đã hoàn tiền cọc trước khi hủy.")
+        business_cash!("out",r.deposit_amount,"Hoàn cọc ô #{r.seat} ##{r.id}",ledger_reference("deposit_refund",r.id),r.deposit_method || "other",reason,tournament_id: r.tournament_id)
+      end
       r.update!(status: "cancelled")
-      { booking_id: r.id, seat: r.seat, reason: str("reason", 250, required: true) }
+      { booking_id: r.id, seat: r.seat, reason: reason, refunded: r.deposit_amount }
     end
 
     def add_plan!(visit, plan)
@@ -186,8 +229,8 @@ module ::SoraeManager
 
     def receive
       n = seat
-      booking = @p.bookings.find_by(seat: n, status: "reserved")
       expected_booking = optional_id("booking_id")
+      booking = expected_booking ? @p.bookings.where(seat: n,status: "reserved").find(expected_booking) : @p.bookings.find_by(seat: n,status: "reserved",ends_at: nil)
       check!(booking&.id == expected_booking, "Trạng thái đặt ô đã thay đổi. Tải lại dữ liệu.")
       free_seat!(n, allow_booking: booking.present?)
       plan = item(@p.plans.where(active: true), "plan_id")
@@ -197,7 +240,11 @@ module ::SoraeManager
       start_at = @data["started_at"].present? ? local_time("started_at") : now
       end_at = @data["ends_at"].present? ? local_time("ends_at") : start_at + plan.minutes.minutes
       check!(start_at <= now + 60 && end_at > start_at && end_at - start_at <= 7.days, "Giờ nhận/kết thúc không hợp lệ.")
-      phone = @data.key?("guest_phone") ? str("guest_phone", 40).to_s : c&.phone
+      calendar_conflict!(n,start_at,end_at,except: booking&.id)
+      if booking&.ends_at
+        check!(start_at >= booking.arrival_at - 1.hour && start_at < booking.ends_at, "Chỉ nhận ô gần giờ đặt; kiểm tra ngày giờ.")
+      end
+      phone = booking&.guest_phone || (@data.key?("guest_phone") ? str("guest_phone", 40).to_s : c&.phone)
       visit = @p.visits.create!(seat: n, initial_seat: n, customer: c, guest_name: label, guest_phone: phone,
         started_at: start_at, ends_at: end_at, note: str("note", 500))
       add_plan!(visit, plan)
@@ -208,11 +255,27 @@ module ::SoraeManager
         mode, surcharge = event_fee(event_id)
         TournamentBridge.link!(@p, visit, event_id, @actor, fee_mode: mode, surcharge: surcharge, booking: booking)
       end
+      if booking && booking.deposit_amount.positive?
+        check!(booking.deposit_amount <= visit.balance,"Tiền cọc vượt giá trị ca; chọn ca phù hợp trước khi nhận.")
+        visit.update!(deposit_credit: booking.deposit_amount)
+      end
+      old_debt = @data["old_debt_amount"].present? ? int("old_debt_amount",0, BusinessOperations::MAX_DOC) : 0
+      old_debt_rows = []
+      if old_debt.positive?
+        check!(c.present?, "Chọn khách quen trước khi thu nợ.")
+        method = @data["payment_method"]
+        begin
+          @data["payment_method"] = @data["old_debt_method"]
+          old_debt_rows = reduce_customer_debt!(c,old_debt)
+        ensure
+          @data["payment_method"] = method
+        end
+      end
       if @data["paid_now"] == true && visit.balance > 0
         collect!(visit, visit.balance)
       end
-      booking&.update!(status: "checked_in")
-      { visit_id: visit.id, seat: n, plan_id: plan.id, price: plan.price }
+      booking&.update!(status: "checked_in", checked_in_visit_id: visit.id)
+      { visit_id: visit.id, seat: n, plan_id: plan.id, price: plan.price, prior_debt_received: old_debt, customer_id: c&.id, debt_allocations: old_debt_rows }
     end
 
     def extend
@@ -222,6 +285,7 @@ module ::SoraeManager
       new_end = v.ends_at + plan.minutes.minutes
       check!(new_end > Time.current, "Ca nối vẫn đã hết giờ. Chọn ca dài hơn hoặc trả ô và nhận ca mới.")
       check!(new_end <= v.started_at + 7.days, "Một lượt câu không dài quá 7 ngày.")
+      calendar_conflict!(v.seat,v.ends_at,new_end)
       add_plan!(v, plan)
       TournamentBridge.extend!(v, new_end, @actor)
       v.update!(ends_at: new_end)
@@ -232,6 +296,7 @@ module ::SoraeManager
       v = open_visit
       start_at, end_at = local_time("started_at"), local_time("ends_at")
       check!(start_at <= Time.current + 60 && end_at > start_at && end_at - start_at <= 7.days, "Giờ nhận/kết thúc không hợp lệ.")
+      calendar_conflict!(v.seat,start_at,end_at)
       # Billing follows the selected plan, not clock correction.
       TournamentBridge.edit_session!(v, start_at, end_at, @actor)
       before = v.slice(:started_at,:ends_at)
@@ -294,6 +359,7 @@ module ::SoraeManager
       v = open_visit
       n = seat
       free_seat!(n)
+      calendar_conflict!(n,Time.current,[v.ends_at,Time.current+1.minute].max)
       from = v.seat
       TournamentBridge.move!(v, n, @actor)
       v.update!(seat: n)
@@ -345,9 +411,10 @@ module ::SoraeManager
     def pay
       v = item(@p.visits.where(status: %w[open released]), "visit_id")
       amount = int("amount", 1, 200_000_000_000_000)
+      before = v.balance
       collect!(v, amount)
       v.update!(status: "paid") if v.status == "released" && v.balance.zero?
-      { visit_id: v.id, amount: amount, balance: v.balance }
+      { visit_id: v.id, amount: amount, before: before, balance: v.balance, after: v.balance }
     end
 
     def release
@@ -366,7 +433,7 @@ module ::SoraeManager
       v = open_visit
       subtotal = v.calculate_total
       check!(subtotal == int("expected_subtotal", 0, 200_000_000_000_000), "Hóa đơn đã thay đổi. Kiểm tra lại trước khi thu tiền.")
-      discount = int("discount", 0, subtotal - v.paid_amount - v.award_credit)
+      discount = int("discount", 0, subtotal - v.paid_amount - v.award_credit - v.deposit_credit - v.fish_credit - v.debt_waiver)
       v.update!(discount: discount)
       amount = v.balance
       collect!(v, amount) if amount.positive?
@@ -377,7 +444,7 @@ module ::SoraeManager
     def cancel_visit
       v = open_visit
       reason = str("reason", 250, required: true)
-      check!(v.paid_amount.zero? && v.award_credit.zero?, "Lượt đã thu hoặc cấn trừ, không được hủy trực tiếp.")
+      check!(v.paid_amount.zero? && v.award_credit.zero? && v.deposit_credit.zero? && v.fish_credit.zero? && !@p.fish_documents.where(visit_id: v.id).exists?, "Lượt đã thu hoặc cấn trừ, không được hủy trực tiếp.")
       check!(!v.tournament_links.exists?, "Lượt có lịch sử giải đấu. Hãy trả ô thay vì hủy.")
       v.update!(status: "cancelled", closed_at: Time.current, subtotal: v.calculate_total)
       { visit_id: v.id, seat: v.seat, reason: reason }
@@ -423,6 +490,7 @@ module ::SoraeManager
       amount = int("amount", 1, 1_000_000_000)
       credit = @data["credit_amount"].blank? ? 0 : int("credit_amount", 0, amount)
       reference = str("reference", 120)&.downcase
+      check!(!reference.to_s.start_with?("sm041:"), "Mã nội bộ được dành riêng.")
       prize = %w[award rung gift].include?(category)
       check!(!prize || (t && reference.present?), "Chi giải/Rung/quà cần chương trình và mã khoản chi duy nhất.")
       check!(!reference || t, "Mã đối soát chỉ dùng với chương trình.")
@@ -473,6 +541,7 @@ module ::SoraeManager
 
     def void_expense
       r = item(@p.expenses.where(voided_at: nil), "expense_id")
+      check!(!r.reference.to_s.start_with?("sm041:"), "Giao dịch đồng bộ không được hủy trực tiếp từ sổ thu chi.")
       reason = str("reason", 250, required: true)
       # Void only erroneous entries, never claim a real-world refund. Keep the audit.
       if r.credit_amount.positive?
@@ -490,6 +559,7 @@ module ::SoraeManager
       category = str("category", 20, required: true)
       check!(%w[sponsor other].include?(category), "Khoản thu khác không dùng để thu lại tiền ca/dịch vụ.")
       reference = str("reference", 120)&.downcase
+      check!(!reference.to_s.start_with?("sm041:"), "Mã nội bộ được dành riêng.")
       check!(!reference || t, "Mã đối soát chỉ dùng với chương trình.")
       check!(!reference || !@p.incomes.where(tournament_id: t.id, reference: reference, voided_at: nil).exists?, "Mã khoản thu đã tồn tại.")
       r = @p.incomes.create!(name: str("name", 120, required: true), category: category,
@@ -500,6 +570,7 @@ module ::SoraeManager
 
     def void_income
       r = item(@p.incomes.where(voided_at: nil), "income_id")
+      check!(!r.reference.to_s.start_with?("sm041:"), "Giao dịch đồng bộ không được hủy trực tiếp từ sổ thu chi.")
       reason = str("reason", 250, required: true)
       r.update!(voided_at: Time.current)
       { income_id: r.id, reason: reason }

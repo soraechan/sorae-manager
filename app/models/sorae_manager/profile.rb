@@ -13,6 +13,10 @@ module ::SoraeManager
     has_many :incomes, class_name: "SoraeManager::Income"
     has_many :program_finances, class_name: "SoraeManager::ProgramFinance"
     has_many :expenses, class_name: "SoraeManager::Expense"
+    has_many :manual_debts, class_name: "SoraeManager::ManualDebt"
+    has_many :day_closes, class_name: "SoraeManager::DayClose"
+    has_many :fish_types, class_name: "SoraeManager::FishType"
+    has_many :fish_documents, class_name: "SoraeManager::FishDocument"
     has_many :events, class_name: "SoraeManager::Event"
   end
 end

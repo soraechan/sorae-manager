@@ -12,7 +12,7 @@ module ::SoraeManager
     requires_login
     before_action :privacy
     before_action :authorize!
-    before_action :load_pond, only: [:show, :activate, :command, :report, :finance, :customer_history]
+    before_action :load_pond, only: [:show, :activate, :command, :report, :finance, :customer_history, :business, :delete_empty_pond]
 
     rescue_from RuleError do |e|
       render json: { errors: [e.message] }, status: e.is_a?(Conflict) ? :conflict : :unprocessable_entity
@@ -61,6 +61,7 @@ module ::SoraeManager
       @pond.with_lock do
         authorize_pond!
         profile = Profile.find_or_create_by!(pond_id: @pond.id)
+        raise RuleError, "Hồ đã lưu trữ." if profile.archived_at.present?
       end
       profile.with_lock { authorize_pond!; render json: Presenter.new(profile).state }
     end
@@ -156,6 +157,42 @@ module ::SoraeManager
       end
     end
 
+    def business
+      p = Profile.find_by!(pond_id: @pond.id)
+      first_raw = params[:from].presence || Presenter.new(p).today.iso8601
+      last_raw = params[:to].presence || first_raw
+      begin
+        first,last = Date.iso8601(first_raw),Date.iso8601(last_raw)
+        raise RuleError, "Khoảng ngày không hợp lệ (tối đa 366 ngày)." unless first.year.between?(2000,2100) && last.year.between?(2000,2100) && (last-first).between?(0,365)
+      rescue ArgumentError, TypeError
+        raise RuleError, "Ngày không hợp lệ."
+      end
+      p.with_lock do
+        authorize_pond!
+        render json: BusinessReport.new(p).data(first,last,page: params[:page].to_i.clamp(1,100_000),actor: params[:actor].presence,operation: params[:operation].presence,detail: true)
+      end
+    end
+
+    def delete_empty_pond
+      raise RuleError, "Xác nhận xóa hồ trống." unless params[:confirm].to_s == "true"
+      p = Profile.find_by(pond_id: @pond.id)
+      operation = lambda do
+        @pond.with_lock do
+          authorize_pond!
+          raise RuleError, "Hồ có lịch sử giải; dùng lưu trữ." if @pond.tournaments.exists?
+          raise RuleError, "Hồ vừa được kích hoạt; tải lại trước khi xóa." if !p && Profile.exists?(pond_id: @pond.id)
+          if p
+            scopes = [p.visits,p.bookings,p.customers,p.categories,p.products,p.plans,p.events,p.program_finances,p.expenses,p.incomes,p.fish_types,p.fish_documents,p.manual_debts,p.day_closes]
+            raise RuleError, "Hồ có dữ liệu; dùng lưu trữ để bảo toàn lịch sử." if scopes.any?(&:exists?)
+            p.destroy!
+          end
+          @pond.destroy!
+        end
+      end
+      p ? p.with_lock(&operation) : operation.call
+      render json: { ponds: pond_rows }
+    end
+
     def customer_history
       p = Profile.find_by!(pond_id: @pond.id)
       page = params[:page].to_i.clamp(1, 100_000)
@@ -194,8 +231,8 @@ module ::SoraeManager
 
     def pond_rows
       ponds = owned_ponds.order(:name, :id).to_a
-      configured = Profile.where(pond_id: ponds.map(&:id)).pluck(:pond_id, :id).to_h
-      ponds.map { |pond| Presenter.pond_row(pond, configured[pond.id]) }
+      configured = Profile.where(pond_id: ponds.map(&:id)).index_by(&:pond_id)
+      ponds.map { |pond| Presenter.pond_row(pond, configured[pond.id]&.id).merge(archived_at: configured[pond.id]&.archived_at) }
     end
 
     def load_pond

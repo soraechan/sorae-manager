@@ -6,6 +6,8 @@ SoraeManager::Engine.routes.draw do
   get "/list" => "manager#index", defaults: { format: :json }
   get "/ponds/:id" => "manager#show", defaults: { format: :json }, constraints: { id: /\d+/ }
   post "/ponds" => "manager#create_pond", defaults: { format: :json }
+  delete "/ponds/:id" => "manager#delete_empty_pond", defaults: { format: :json }, constraints: { id: /\d+/ }
+  get "/ponds/:id/business" => "manager#business", defaults: { format: :json }, constraints: { id: /\d+/ }
   post "/ponds/:id/activate" => "manager#activate", defaults: { format: :json }, constraints: { id: /\d+/ }
   post "/ponds/:id/command" => "manager#command", defaults: { format: :json }, constraints: { id: /\d+/ }
   get "/ponds/:id/customers/:customer_id/history" => "manager#customer_history", defaults: { format: :json }, constraints: { id: /\d+/, customer_id: /\d+/ }

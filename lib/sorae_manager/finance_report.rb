@@ -53,6 +53,7 @@ module ::SoraeManager
       discount = v.sum(:discount)
       amount_paid_all = v.sum(:paid_amount)
       credits_all = v.sum(:award_credit)
+      other_credits = v.sum(:deposit_credit) + v.sum(:fish_credit) + v.sum(:debt_waiver)
       paid = payments.sum(:amount)
       income = incomes.where(voided_at: nil)
       expense = expenses.where(voided_at: nil)
@@ -64,9 +65,9 @@ module ::SoraeManager
       {
         unlinked_fish: (@t && @t.live? && TournamentBridge.supported? ? @t.weighings.valid_records.where(manager_visit_id: nil).count : 0),
         visits: v.count, occupied: v.where(status: "open").count,
-        fishing: line_total.fetch("fishing",0), event_fee: line_total.fetch("event_fee",0), service: line_total.fetch("service",0),
+        fishing: line_total.fetch("fishing",0), event_fee: line_total.fetch("event_fee",0), service: line_total.fetch("service",0), fish_sale: line_total.fetch("fish_sale",0), other_credits: other_credits,
         billed: billed, discount: discount, billed_net: billed - discount,
-        collected_all: amount_paid_all, credits_all: credits_all, receivable: billed - discount - amount_paid_all - credits_all,
+        collected_all: amount_paid_all, credits_all: credits_all, receivable: billed - discount - amount_paid_all - credits_all - other_credits,
         payment_received: paid, other_income: other_income, received: paid + other_income,
         expense_value: expense_value, award_value: award_value, credit_offset: credits,
         cash_expense: cash_expense, cash_net: paid + other_income - cash_expense,

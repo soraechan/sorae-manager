@@ -31,6 +31,7 @@ module ::SoraeManager
       fee = active.select { |l| l.kind == "fishing" }.sum { |l| l.unit_price * l.quantity }
       event_fee = active.select { |l| l.kind == "event_fee" }.sum { |l| l.unit_price * l.quantity }
       service = active.select { |l| l.kind == "service" }.sum { |l| l.unit_price * l.quantity }
+      fish_sale = active.select { |l| l.kind == "fish_sale" }.sum { |l| l.unit_price * l.quantity }
       link = v.tournament_links.order(:id).last
       live_fish = if link && TournamentBridge.supported? && ::SoraeTournaments::Weighing.column_names.include?("manager_visit_id")
         ::SoraeTournaments::Weighing.valid_records.where(tournament_id: link.tournament_id, manager_visit_id: v.id).count
@@ -39,11 +40,11 @@ module ::SoraeManager
       end
       { 
         tournament_id: link&.tournament_id, tournament_active: link.present? && link.released_at.nil?,
-        balance: v.status == "cancelled" ? 0 : fee + event_fee + service - v.discount - v.paid_amount - v.award_credit,
+        balance: v.status == "cancelled" ? 0 : fee + event_fee + service + fish_sale - v.discount - v.paid_amount - v.award_credit - v.deposit_credit - v.fish_credit - v.debt_waiver,
         id: v.id, seat: v.seat, initial_seat: v.initial_seat, customer_id: v.customer_id,
         guest_name: v.guest_name, guest_phone: v.guest_phone || v.customer&.phone, started_at: v.started_at.iso8601, ends_at: v.ends_at.iso8601,
         closed_at: v.closed_at&.iso8601, status: v.status, note: v.note, fee: fee, event_fee: event_fee, service: service, award_credit: v.award_credit,
-        subtotal: fee + event_fee + service, paid_amount: v.paid_amount, discount: v.discount, payment_method: v.payment_method, payment_note: v.payment_note,
+        subtotal: fee + event_fee + service + fish_sale, fish_sale: fish_sale, deposit_credit: v.deposit_credit, fish_credit: v.fish_credit, debt_waiver: v.debt_waiver, paid_amount: v.paid_amount, discount: v.discount, payment_method: v.payment_method, payment_note: v.payment_note,
         fish_count: catches.reject(&:voided_at).sum(&:quantity) + live_fish,
         live_fish_count: live_fish,
         lines: line_rows ? lines.map { |l| l.slice(:id, :kind, :name, :category_name, :unit, :unit_price, :quantity, :minutes, :voided_at, :void_reason) } : [],
@@ -54,6 +55,8 @@ module ::SoraeManager
     def state
       visits = @p.visits.where(status: "open").includes(:lines, :catches).order(:seat).map { |v| visit_row(v) }
       debts = @p.visits.where(status: "released").order(closed_at: :desc, id: :desc)
+      customer_debt = BusinessReport.debt_totals(@p)
+      protected_seats = TournamentBridge.event_scope(@p).where(deleted_at: nil,status: %w[running settling]).flat_map { |t| t.seat_assignments.booked.pluck(:seat) }.uniq
       stats = @p.visits.where.not(status: "cancelled").group(:customer_id).sum(:paid_amount)
       counts = @p.visits.where(status: "paid").group(:customer_id).count
       dates = @p.visits.where(status: "paid").group(:customer_id).maximum(:closed_at)
@@ -65,23 +68,31 @@ module ::SoraeManager
             fee_mode: policy&.fee_mode || "base", surcharge: policy&.surcharge || 0, budget: policy&.budget || 0)
         end
       {
-        pond: self.class.pond_row(@p.pond, @p.id),
-        profile: @p.slice(:id, :seat_count, :warning_minutes, :revision),
+        pond: self.class.pond_row(@p.pond, @p.id).merge(archived_at: @p.archived_at),
+        profile: @p.slice(:id, :seat_count, :warning_minutes, :revision, :archived_at),
         now: Time.current.iso8601,
         categories: @p.categories.order(:name).map { |r| r.slice(:id, :name, :active) },
         products: @p.products.order(:name).map { |r| r.slice(:id, :category_id, :name, :unit, :price, :active) },
         plans: @p.plans.order(:minutes, :id).map { |r| r.slice(:id, :name, :minutes, :price, :active) },
         customers: @p.customers.order(:name, :id).map do |r|
           r.slice(:id, :name, :phone, :tier, :note, :active).merge(
-            visits: counts.fetch(r.id, 0), spent: stats.fetch(r.id, 0), last_visit: dates[r.id]&.iso8601)
+            debt: customer_debt.fetch(r.id,0), visits: counts.fetch(r.id, 0), spent: stats.fetch(r.id, 0), last_visit: dates[r.id]&.iso8601)
         end,
         visits: visits,
         debts: debts.limit(100).includes(:lines, :catches).map { |v| visit_row(v, line_rows: false) },
         debt_count: debts.count,
         integration_available: TournamentBridge.supported?,
         full_integration_available: TournamentBridge.full_supported?,
-        bookings: @p.bookings.where(status: "reserved").order(:seat).map { |r| r.slice(:id, :seat, :customer_id, :guest_name, :arrival_at, :note, :tournament_id) },
-        summary: totals(today).merge(unpaid: visits.sum { |r| r[:balance] } + debts.sum("subtotal - discount - paid_amount - award_credit"), occupied: visits.length),
+        bookings: @p.bookings.where(status: "reserved").where("ends_at IS NULL OR tournament_id IS NOT NULL").order(:seat).map { |r| BusinessReport.booking_row(r) },
+        calendar_bookings: @p.bookings.where(status: "reserved").where.not(ends_at: nil).order(:arrival_at,:id).limit(1000).map { |r| BusinessReport.booking_row(r) },
+        protected_seats: protected_seats,
+        booking_total: @p.bookings.where(status: "reserved").count,
+        fish_types: @p.fish_types.order(:name,:id).map { |r| r.slice(:id,:name,:buy_price,:wholesale_price,:retail_price,:buy_active,:stock_grams,:stock_cost) },
+        fish_documents: @p.fish_documents.order(id: :desc).limit(100).map { |r| BusinessReport.fish_row(r) },
+        fish_open_documents: @p.fish_documents.where("total > cash_settled + offset_amount + invoice_amount").order(id: :desc).limit(100).map { |r| BusinessReport.fish_row(r) },
+        day_closes: @p.day_closes.order(business_day: :desc).limit(100).map { |r| r.slice(:id,:business_day,:actor_id,:snapshot,:created_at) },
+        old_debt: customer_debt.values.sum,
+        summary: totals(today).merge(unpaid: visits.sum { |r| r[:balance] } + customer_debt.values.sum, occupied: visits.length),
         live_events: events,
       }
     end
@@ -98,7 +109,8 @@ module ::SoraeManager
       expenses = expense_rows.sum(:amount) - credit
       other_income = income_rows.sum(:amount)
       event_fee = Line.where(visit_id: paid.select(:id), kind: "event_fee", voided_at: nil).sum("unit_price * quantity")
-      { date: day.iso8601, paid: transactions.sum(:amount) + other_income, visit_paid: transactions.sum(:amount), other_income: other_income, fee: fee, event_fee: event_fee, service: service, award_credit: credit, expense_value: expenses + credit, discount: paid.sum(:discount),
+      fish_sale = Line.where(visit_id: paid.select(:id),kind:"fish_sale",voided_at:nil).sum("unit_price * quantity")
+      { fish_sale: fish_sale, deposit_credit: paid.sum(:deposit_credit), fish_credit: paid.sum(:fish_credit), debt_waiver: paid.sum(:debt_waiver), date: day.iso8601, paid: transactions.sum(:amount) + other_income, visit_paid: transactions.sum(:amount), other_income: other_income, fee: fee, event_fee: event_fee, service: service, award_credit: credit, expense_value: expenses + credit, discount: paid.sum(:discount),
         receipt_count: transactions.count, expenses: expenses, cash: transactions.where(payment_method: "cash").sum(:amount) + income_rows.where(payment_method: "cash").sum(:amount),
         transfer: transactions.where(payment_method: "transfer").sum(:amount) + income_rows.where(payment_method: "transfer").sum(:amount), other: transactions.where(payment_method: "other").sum(:amount) + income_rows.where(payment_method: "other").sum(:amount) }
     end
@@ -108,6 +120,10 @@ module ::SoraeManager
       paid = visits.where(status: "paid")
       { customer: customer.slice(:id, :name), total: visits.count, page: page,
         paid: visits.where.not(status: "cancelled").sum(:paid_amount), paid_count: paid.count,
+        debt: BusinessReport.debt_totals(@p).fetch(customer.id,0),
+        manual_debts: @p.manual_debts.where(customer_id: customer.id).order(id: :desc).limit(100).map { |r| r.slice(:id,:amount,:paid,:waived,:reason,:created_at).merge(balance: r.balance) },
+        debt_events: @p.events.where(operation: %w[customer_debt_pay customer_debt_adjust receive]).where("details ->> 'customer_id' = ? AND (operation <> 'receive' OR (details ->> 'prior_debt_received')::bigint > 0)", customer.id.to_s).order(id: :desc).limit(100).map { |r| r.slice(:id,:operation,:details,:actor_id,:created_at) },
+        fish_documents: @p.fish_documents.where(customer_id: customer.id).order(id: :desc).limit(100).map { |r| BusinessReport.fish_row(r) },
         visits: visits.offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).includes(:lines, :catches).map { |v| visit_row(v, line_rows: false) } }
     end
 

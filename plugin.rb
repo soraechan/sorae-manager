@@ -2,7 +2,7 @@
 
 # name: sorae-manager
 # about: SORAE Quản lý hồ câu – vận hành, dịch vụ, khách quen và thanh toán
-# version: 0.4.0
+# version: 0.4.1
 # authors: Sorae.vn
 
 enabled_site_setting :sorae_manager_enabled
@@ -15,8 +15,14 @@ module ::SoraeManager
   def self.allowed?(user)
     return false unless SiteSetting.sorae_manager_enabled && user && user.active? && !user.suspended? && !user.staged?
     return true if user.admin?
-    group = ::Group.find_by(name: SiteSetting.sorae_manager_owner_group)
-    group.present? && ::GroupUser.exists?(group_id: group.id, user_id: user.id)
+    configured = SiteSetting.sorae_manager_allowed_groups.to_s.split(/[;,|]/).map(&:strip).reject(&:blank?)
+    legacy = SiteSetting.sorae_manager_owner_group.to_s.split(/[;,|]/).map(&:strip).reject(&:blank?)
+    group_ids = if configured.any?
+      ::Group.where(id: configured.select { |v| /\A\d+\z/.match?(v) }.map(&:to_i)).or(::Group.where(name: configured)).pluck(:id)
+    else
+      ::Group.where(name: legacy).pluck(:id)
+    end
+    group_ids.any? && ::GroupUser.exists?(group_id: group_ids, user_id: user.id)
   end
 
   def self.live_available?

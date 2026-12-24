@@ -4,3 +4,6 @@ plugins:
     client: true
   sorae_manager_owner_group:
     default: "chu-ho-cau"
+  sorae_manager_allowed_groups:
+    default: ""
+    type: group_list

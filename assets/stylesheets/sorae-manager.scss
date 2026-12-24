@@ -127,3 +127,12 @@
   .sm-fin-summary .sm-total { border-top:2px solid var(--primary-low-mid); margin-top:.4rem; padding:.6rem 0; }
   .sm-bill-toggle { text-align:left; }
 }
+
+/* v0.4.1 only: calendar, business and fish forms */
+.sm-shell .sm-calendar { margin-top: 1rem; }
+.sm-shell .sm-fish-lines { border: 1px solid var(--primary-low); padding: .75rem; border-radius: .65rem; }
+.sm-shell .sm-fish-row { display: grid; grid-template-columns: minmax(8rem, 2fr) repeat(3,minmax(4rem,1fr)) auto auto; gap: .5rem; align-items: end; padding: .65rem 0; border-bottom: 1px solid var(--primary-low); }
+.sm-shell .sm-fish-row input, .sm-shell .sm-fish-row select { width: 100%; min-width: 0; margin-bottom: 0; }
+.sm-shell .sm-calendar .sm-row, .sm-shell .sm-041 .sm-row { flex-wrap: wrap; }
+.sm-shell .sm-audit-detail { overflow-wrap: anywhere; white-space: pre-wrap; }
+@media(max-width: 760px) { .sm-shell .sm-fish-row {grid-template-columns: repeat(2,minmax(0,1fr));} .sm-shell .sm-customer { flex-wrap: wrap; } }
