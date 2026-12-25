@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "date"
+require_relative "visit_history"
 
 module ::SoraeManager
   class Presenter
@@ -100,12 +101,27 @@ module ::SoraeManager
 
     def billing_detail(v, page)
       scope = v.payments.order(paid_at: :desc, id: :desc)
-      { visit: visit_row(v), page: page, payment_count: scope.count,
+      { visit: visit_row(v), rewards: VisitHistory.new(@p, v).reward_data, page: page, payment_count: scope.count,
         payments: scope.offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).map { |r| r.slice(:id, :amount, :payment_method, :paid_at, :note, :actor_id) } }
     end
 
     def state
       visits = @p.visits.where(status: "open").includes(:lines, :catches).order(:seat).map { |v| visit_row(v) }
+      # Additive summaries for active-seat cards, with grouped queries instead
+      # of per-seat ledger/history loads.
+      ids = visits.map { |v| v[:id] }
+      if ids.any?
+        sums = @p.expenses.where(visit_id: ids, category: %w[award rung gift], voided_at: nil)
+          .group(:visit_id).pluck(:visit_id, Arel.sql("SUM(amount)"), Arel.sql("SUM(credit_amount)"))
+          .to_h { |id, amount, credit| [id, [amount, credit]] }
+        gift_counts = @p.events.where(operation: "grant_visit_reward")
+          .where("details ->> 'kind' = 'gift' AND details ->> 'visit_id' IN (?)", ids.map(&:to_s))
+          .group(Arel.sql("details ->> 'visit_id'")).count
+        visits.each do |v|
+          amount, credit = sums.fetch(v[:id], [0, 0])
+          v[:visit_reward_summary] = { total: amount, offset: credit, cash: amount - credit, gift_count: gift_counts.fetch(v[:id].to_s, 0) }
+        end
+      end
       debts = @p.visits.where(status: "released").order(closed_at: :desc, id: :desc)
       customer_debt = BusinessReport.debt_totals(@p)
       protected_seats = TournamentBridge.event_scope(@p).where(deleted_at: nil,status: %w[running settling]).flat_map { |t| t.seat_assignments.booked.pluck(:seat) }.uniq

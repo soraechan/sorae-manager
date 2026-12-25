@@ -230,3 +230,54 @@
     .sm-billing .sm-report-grid > div { padding:.45rem; }
   }
 }
+
+/* 0.4.3: only catalog, service picker, visit history/reward, invoice detail. */
+.sm-shell {
+  .sm-catalog-blue { --sm-group:var(--sm-blue); }
+  .sm-catalog-green { --sm-group:var(--sm-green); }
+  .sm-catalog-amber { --sm-group:var(--sm-amber); }
+  .sm-catalog-purple { --sm-group:var(--sm-purple); }
+  .sm-catalog-teal { --sm-group:var(--sm-teal); }
+  .sm-catalog-gray,.sm-tone-gray { --sm-group:var(--sm-gray); --sm-tone:var(--sm-gray); }
+  .sm-catalog-heading { background:color-mix(in srgb,var(--secondary) 84%,var(--sm-group)); border-inline-start:4px solid var(--sm-group); border-radius:.5rem; padding:.65rem; flex-wrap:wrap; }
+  .sm-catalog-heading strong { color:color-mix(in srgb,var(--primary) 65%,var(--sm-group)); }
+  .sm-catalog-heading .sm-toolbar { margin:0; }
+  .sm-catalog-price { color:color-mix(in srgb,var(--primary) 55%,var(--sm-green)); white-space:nowrap; }
+  .sm-form:is(.sm-service-form,.sm-reward-form), .sm-history-dialog {
+    position:fixed; z-index:1101; top:50%; left:50%; transform:translate(-50%,-50%);
+    margin:0; width:min(680px,94vw); max-height:88vh; max-height:88dvh; overflow:auto;
+    box-sizing:border-box; background:var(--secondary); box-shadow:0 12px 40px #0005;
+  }
+  .sm-service-form .sm-title h2 { color:color-mix(in srgb,var(--primary) 55%,var(--sm-amber)); }
+  .sm-reward-form .sm-title h2 { color:color-mix(in srgb,var(--primary) 55%,var(--sm-purple)); }
+  .sm-form:is(.sm-service-form,.sm-reward-form) > button[type=submit]:not(:disabled) { background:var(--sm-green);color:white; }
+  .sm-form.sm-service-form .sm-service-picker { max-height:none; overflow:visible; display:flex; flex-direction:column; gap:.6rem; }
+  .sm-order-visit { padding:.65rem; border-radius:.5rem; background:var(--primary-very-low); display:flex; flex-direction:column; gap:.2rem; }
+  .sm-order-visit small { color:var(--primary-medium); }
+  .sm-service-picker .sm-groups { display:flex; flex-wrap:wrap; gap:.35rem; }
+  .sm-service-picker .sm-group-selected { outline:2px solid var(--tertiary); outline-offset:2px; box-shadow:inset 0 -3px 0 #fff9; }
+  .sm-service-products { display:grid; gap:.4rem; }
+  .sm-service-product, .sm-history-entry {
+    padding:.55rem; border:1px solid var(--primary-low); border-inline-start:4px solid var(--sm-tone);
+    background:color-mix(in srgb,var(--secondary) 94%,var(--sm-tone)); border-radius:.45rem;
+    overflow-wrap:anywhere;
+  }
+  .sm-service-product > div { flex:1; min-width:0; }
+  .sm-service-product > div > b { display:block; color:color-mix(in srgb,var(--primary) 55%,var(--sm-green)); }
+  .sm-service-product .btn { min-width:44px;min-height:44px;font-size:1.25rem;font-weight:bold; }
+  .sm-cart-summary { background:color-mix(in srgb,var(--secondary) 88%,var(--sm-purple)); border:1px solid var(--sm-purple); border-radius:.5rem; padding:.65rem; }
+  .sm-cart-summary h4 { margin:0 0 .25rem; color:color-mix(in srgb,var(--primary) 60%,var(--sm-purple)); }
+  .sm-form .sm-service-picker .sm-service-total { background:color-mix(in srgb,var(--secondary) 88%,var(--sm-green)); border-radius:.5rem; padding:.6rem; position:static; color:color-mix(in srgb,var(--primary) 60%,var(--sm-green)); }
+  .sm-history-dialog { display:flex; flex-direction:column; gap:.6rem; }
+  .sm-history-entry > div { min-width:0; flex:1; }
+  .sm-history-entry b { white-space:nowrap; }
+  .sm-bill-inline { margin-top:.65rem; padding:.75rem; border:1px solid var(--primary-low-mid); border-radius:.5rem; background:var(--secondary); }
+  .sm-bill-inline h4 { margin:.8rem 0 .4rem; color:color-mix(in srgb,var(--primary) 60%,var(--sm-blue)); }
+  .sm-bill-inline h4:first-child { margin-top:0; }
+  @media(max-width:760px) {
+    .sm-form:is(.sm-service-form,.sm-reward-form), .sm-history-dialog { top:auto; bottom:0; transform:translateX(-50%); width:100%; max-height:94vh; max-height:94dvh; border-radius:.8rem .8rem 0 0; padding-bottom:max(.85rem,env(safe-area-inset-bottom)); }
+    .sm-billing .sm-bill-inline .sm-report-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .sm-history-dialog .sm-report-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .sm-catalog-heading .sm-toolbar { flex-wrap:wrap; }
+  }
+}

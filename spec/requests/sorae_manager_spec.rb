@@ -544,4 +544,73 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     expect(a.payments.count + b.payments.count).to eq(0)
   end
 
+  it "records everyday rung credit and excess exactly once without a tournament, preserves the open seat and logs gifts" do
+    sign_in(owner)
+    p = activate(pond_for(owner, "reward043"))
+    _, product, plan = catalog(p)
+    success(p, "receive", { seat: 1, plan_id: plan.id })
+    v = p.visits.last
+    success(p, "add_service", { visit_id: v.id, product_id: product.id, quantity: 2 })
+    expect(v.reload.balance).to eq(330_000)
+    payload = { visit_id: v.id, kind: "cash", amount: 500_000, expected_balance: 330_000,
+      mode: "offset", payout_method: "transfer", confirmed: true }
+    key, revision = SecureRandom.uuid, p.reload.revision
+    success(p, "grant_visit_reward", payload, key: key, revision: revision)
+    success(p, "grant_visit_reward", payload, key: key, revision: revision)
+    expect(p.expenses.count).to eq(1)
+    expense = p.expenses.last
+    expect(expense.slice(:amount, :credit_amount, :payment_method, :visit_id).values).to eq([500_000, 330_000, "transfer", v.id])
+    expect(expense.cash_amount).to eq(170_000)
+    expect(v.reload.balance).to eq(0)
+    expect(v.status).to eq("open")
+    expect(v.payments.count).to eq(0)
+    success(p, "grant_visit_reward", { visit_id: v.id, kind: "gift", gift_name: "2 con gà" })
+    expect(p.expenses.count).to eq(1)
+    expect(v.reload.balance).to eq(0)
+    get "#{base}/ponds/#{p.pond_id}/billing/#{v.id}.json", params: { page: 1 }
+    expect(response.status).to eq(200)
+    expect(response.parsed_body["rewards"]).to include("total" => 500_000, "offset" => 330_000, "cash" => 170_000, "gift_count" => 1)
+    get "#{base}/ponds/#{p.pond_id}/visits/#{v.id}/history.json", params: { filter: "reward" }
+    expect(response.status).to eq(200)
+    expect(response.parsed_body["entries"].length).to eq(2)
+    expect(response.parsed_body["entries"].map { |r| r["actor_id"] }).to all(eq(owner.id))
+    expect(SoraeManager::Presenter.new(p).totals(SoraeManager::Presenter.new(p).today)[:expenses]).to eq(170_000)
+    success(p, "void_expense", { expense_id: expense.id, reason: "Nhập nhầm" })
+    expect(v.reload.balance).to eq(330_000)
+    expect(v.status).to eq("open")
+  end
+
+  it "handles reward on paid and partly paid visits and rejects unconfirmed or stale requests" do
+    sign_in(owner)
+    p = activate(pond_for(owner, "rewardpaid043"))
+    _, _, plan = catalog(p)
+    success(p, "receive", { seat: 1, plan_id: plan.id })
+    v = p.visits.last
+    success(p, "pay", { visit_id: v.id, amount: 100_000, payment_method: "cash" })
+    reward = { visit_id: v.id, kind: "cash", amount: 50_000, mode: "offset", expected_balance: 200_000, payout_method: "cash", confirmed: false }
+    command(p, "grant_visit_reward", reward)
+    expect(response.status).to eq(422)
+    expect(p.expenses.count).to eq(0)
+    command(p, "grant_visit_reward", reward.merge(confirmed: true, expected_balance: 199_000))
+    expect(response.status).to eq(409)
+    success(p, "grant_visit_reward", reward.merge(confirmed: true))
+    expect(v.reload.balance).to eq(150_000)
+    expect(p.expenses.last.cash_amount).to eq(0)
+    success(p, "pay", { visit_id: v.id, amount: 150_000, payment_method: "cash" })
+    success(p, "grant_visit_reward", reward.merge(confirmed: true, expected_balance: 0))
+    expect(p.expenses.last.cash_amount).to eq(50_000)
+    expect(p.expenses.last.credit_amount).to eq(0)
+    expect(v.reload.status).to eq("open")
+    expect(v.paid_amount).to eq(250_000)
+    success(p, "release", { visit_id: v.id })
+    success(p, "receive", { seat: 1, plan_id: plan.id })
+    second = p.visits.last
+    get "#{base}/ponds/#{p.pond_id}/visits/#{second.id}/history.json"
+    expect(response.status).to eq(200)
+    expect(response.parsed_body["rewards"]["total"]).to eq(0)
+    sign_in(other_owner)
+    get "#{base}/ponds/#{p.pond_id}/visits/#{v.id}/history.json"
+    expect(response.status).to eq(404)
+  end
+
 end

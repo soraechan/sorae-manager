@@ -4,6 +4,7 @@ require "digest"
 require "json"
 require "date"
 require "time"
+require "securerandom"
 require_relative "tournament_bridge"
 require_relative "business_operations"
 require_relative "business_report"
@@ -19,7 +20,7 @@ module ::SoraeManager
       book move_booking cancel_booking receive extend edit_session edit_guest add_service add_services void_line move record_catch void_catch
       checkout pay release link_tournament link_history cancel_visit add_expense void_expense save_program_finance add_income void_income
       rename_pond archive_pond restore_pond batch_release release_unpaid batch_pay close_day customer_debt_pay customer_debt_adjust
-      save_fish_type fish_document fish_settlement book_calendar].freeze
+      save_fish_type fish_document fish_settlement book_calendar grant_visit_reward].freeze
 
     def initialize(profile, actor, payload)
       @p = profile
@@ -537,7 +538,7 @@ module ::SoraeManager
       amount = int("amount", 1, 1_000_000_000)
       credit = @data["credit_amount"].blank? ? 0 : int("credit_amount", 0, amount)
       reference = str("reference", 120)&.downcase
-      check!(!reference.to_s.start_with?("sm041:"), "Mã nội bộ được dành riêng.")
+      check!(!reference.to_s.start_with?("sm041:", "sm043:"), "Mã nội bộ được dành riêng.")
       prize = %w[award rung gift].include?(category)
       check!(!prize || (t && reference.present?), "Chi giải/Rung/quà cần chương trình và mã khoản chi duy nhất.")
       check!(!reference || t, "Mã đối soát chỉ dùng với chương trình.")
@@ -584,6 +585,36 @@ module ::SoraeManager
         v.update!(status: "paid") if v.status == "released" && v.balance.zero?
       end
       { expense_id: r.id, amount: r.amount, cash_amount: r.cash_amount, credit: credit, tournament_id: t&.id, visit_id: v&.id, reference: reference }
+    end
+
+    # Separate everyday reward command. Existing tournament awards and payments
+    # are untouched; the same expense ledger owns the cash and credit portions.
+    def grant_visit_reward
+      v = open_visit
+      kind = str("kind", 20, required: true)
+      check!(%w[cash gift].include?(kind), "Chọn Rung tiền hoặc quà hiện vật.")
+      if kind == "gift"
+        return { visit_id: v.id, kind: kind, name: str("gift_name", 250, required: true) }
+      end
+      amount = int("amount", 1, 1_000_000_000)
+      mode = str("mode", 20, required: true)
+      check!(%w[cash transfer offset].include?(mode), "Chọn hình thức trao thưởng.")
+      due = v.balance
+      raise Conflict, "Số dư đã thay đổi; kiểm tra lại." unless due == int("expected_balance", 0, 200_000_000_000_000)
+      credit = mode == "offset" ? [amount, due].min : 0
+      cash = amount - credit
+      method = mode == "offset" ? (cash.positive? ? str("payout_method", 20, required: true) : "other") : mode
+      check!(%w[cash transfer other].include?(method) && (!cash.positive? || %w[cash transfer].include?(method)), "Chọn cách trả tiền thưởng.")
+      check!(@data["confirmed"] == true, "Xác nhận đã trao thưởng và/hoặc cấn trừ.")
+      note = str("note", 500)
+      link = v.tournament_links.where(released_at: nil).order(:id).last
+      r = @p.expenses.create!(name: "Rung đột xuất · Ô #{v.seat}", amount: amount,
+        category: "rung", tournament_id: link&.tournament_id, visit_id: v.id,
+        reference: "sm043:rung:#{SecureRandom.uuid}", payment_method: method,
+        credit_amount: credit, spent_at: Time.current, note: note)
+      v.update!(award_credit: v.award_credit + credit) if credit.positive?
+      { visit_id: v.id, kind: kind, expense_id: r.id, amount: amount, credit: credit,
+        cash_amount: cash, balance: v.balance }
     end
 
     def void_expense

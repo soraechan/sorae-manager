@@ -12,7 +12,7 @@ module ::SoraeManager
     requires_login
     before_action :privacy
     before_action :authorize!
-    before_action :load_pond, only: [:show, :activate, :command, :report, :finance, :customer_history, :business, :delete_empty_pond, :billing, :billing_detail]
+    before_action :load_pond, only: [:show, :activate, :command, :report, :finance, :customer_history, :business, :delete_empty_pond, :billing, :billing_detail, :visit_history]
 
     rescue_from RuleError do |e|
       render json: { errors: [e.message] }, status: e.is_a?(Conflict) ? :conflict : :unprocessable_entity
@@ -115,6 +115,17 @@ module ::SoraeManager
         authorize_pond!
         v = p.visits.where(status: %w[open released paid]).find(params[:visit_id])
         render json: Presenter.new(p).billing_detail(v, params[:page].to_i.clamp(1, 100_000))
+      end
+    end
+
+    def visit_history
+      p = Profile.find_by!(pond_id: @pond.id)
+      filter = params[:filter].presence || "all"
+      raise RuleError, "Bộ lọc lịch sử không hợp lệ." unless VisitHistory::FILTERS.include?(filter)
+      p.with_lock do
+        authorize_pond!
+        v = p.visits.find(params[:visit_id])
+        render json: VisitHistory.new(p, v).call(filter, params[:page].to_i.clamp(1, 100_000))
       end
     end
 
