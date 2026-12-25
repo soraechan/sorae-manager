@@ -12,7 +12,7 @@ module ::SoraeManager
     requires_login
     before_action :privacy
     before_action :authorize!
-    before_action :load_pond, only: [:show, :activate, :command, :report, :finance, :customer_history, :business, :delete_empty_pond]
+    before_action :load_pond, only: [:show, :activate, :command, :report, :finance, :customer_history, :business, :delete_empty_pond, :billing, :billing_detail]
 
     rescue_from RuleError do |e|
       render json: { errors: [e.message] }, status: e.is_a?(Conflict) ? :conflict : :unprocessable_entity
@@ -95,6 +95,26 @@ module ::SoraeManager
           p.update!(revision: p.revision + 1)
         end
         render json: Presenter.new(p).state
+      end
+    end
+
+    def billing
+      p = Profile.find_by!(pond_id: @pond.id)
+      filter = params[:filter].presence || "all"
+      query = params[:q].presence || ""
+      raise RuleError, "Bộ lọc hóa đơn không hợp lệ." unless %w[all active due debt paid].include?(filter) && query.is_a?(String) && query.length <= 120
+      p.with_lock do
+        authorize_pond!
+        render json: Presenter.new(p).billing(filter, query, params[:page].to_i.clamp(1, 100_000))
+      end
+    end
+
+    def billing_detail
+      p = Profile.find_by!(pond_id: @pond.id)
+      p.with_lock do
+        authorize_pond!
+        v = p.visits.where(status: %w[open released paid]).find(params[:visit_id])
+        render json: Presenter.new(p).billing_detail(v, params[:page].to_i.clamp(1, 100_000))
       end
     end
 

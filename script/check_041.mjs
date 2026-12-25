@@ -10,8 +10,9 @@ const m=new Manager({model:{ponds:[]}});
 try{
 m.now=Date.parse("2026-12-24T12:00:00Z");
 m.data={pond:{id:1,name:"Hồ A",address:"Hà Nội"},profile:{seat_count:4,warning_minutes:15,revision:1},categories:[],products:[],plans:[{id:1,name:"Ca",minutes:360,price:250000,active:true}],customers:[{id:1,name:"Anh Cường",phone:"0900",active:true,debt:50000},{id:2,name:"Anh An",active:true,debt:0}],visits:[{id:11,seat:1,ends_at:"2026-12-24T11:00:00Z",balance:0,subtotal:250000,paid_amount:70000,award_credit:20000,deposit_credit:100000,fish_credit:60000},{id:12,seat:2,ends_at:"2026-12-24T11:00:00Z",balance:10000,tournament_active:true},{id:13,seat:3,ends_at:"2026-12-24T14:00:00Z",balance:0}],bookings:[],calendar_bookings:[{id:5,seat:4,arrival_at:"2026-12-24T14:00:00Z",ends_at:"2026-12-24T20:00:00Z",deposit_amount:20000}],fish_types:[{id:5,name:"Chép",buy_price:30000,retail_price:50000,wholesale_price:40000,buy_active:true,stock_grams:10000,stock_cost:300000}],summary:{paid:0,unpaid:60000,occupied:3},live_events:[]};
-assert.deepEqual(m.bulkCandidates.map(r=>r.id),[11]);
-m.openForm("batch_release");m.bulkSelect(true);assert.deepEqual(m.bulkIds,[11]);
+// 0.4.2 intentionally allows ordinary active seats; linked ones remain protected.
+assert.deepEqual(m.bulkCandidates.map(r=>r.id),[11,13]);
+m.openForm("batch_release");m.bulkSelect("paid");assert.deepEqual(m.bulkIds,[11]);
 m.reset();m.debtOnly=true;assert.equal(m.customers.length,1);
 m.selected=4;m.openForm("receive");m.chooseGuest(m.data.customers[0]);assert.equal(m.receiveDebt,true);m.clearGuest();assert.equal(m.receiveDebt,false);
 m.reset();m.selected=1;m.openForm("checkout");assert.equal(m.checkoutTotal,money(0));

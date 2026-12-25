@@ -418,4 +418,130 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     expect(response.status).to eq(404)
   end
 
+  it "releases ordinary active and expired visits in one command without collecting their balances" do
+    sign_in(owner)
+    p = activate(pond_for(owner, "return042"))
+    _, _, plan = catalog(p)
+    success(p, "receive", { seat: 1, plan_id: plan.id, paid_now: true, payment_method: "cash" })
+    success(p, "receive", { seat: 2, plan_id: plan.id, guest_name: "Còn nợ" })
+    success(p, "receive", { seat: 3, plan_id: plan.id })
+    a, b, c = p.visits.order(:seat).to_a
+    rev = p.reload.revision
+    key = SecureRandom.uuid
+    payload = { visit_ids: [a.id, b.id], confirm_release: true, confirm_unpaid: true }
+    command(p, "batch_release", payload.merge(confirm_unpaid: false))
+    expect(response.status).to eq(422)
+    expect(a.reload.status).to eq("open")
+    expect(b.reload.status).to eq("open")
+    command(p, "batch_release", payload.merge(visit_ids: [a.id, 999999999]))
+    expect(response.status).to eq(422)
+    expect(a.reload.status).to eq("open")
+    success(p, "batch_release", payload, revision: rev, key: key)
+    success(p, "batch_release", payload, revision: rev, key: key)
+    expect(a.reload.status).to eq("paid")
+    expect(b.reload.status).to eq("released")
+    expect(b.balance).to eq(300_000)
+    expect(b.payments.count).to eq(0)
+    expect(c.reload.status).to eq("open")
+    success(p, "release_unpaid", { visit_id: c.id, confirm_unpaid: true })
+    expect(c.reload.status).to eq("released")
+    expect(c.payments.count).to eq(0)
+    expect(a.payments.sum(:amount)).to eq(300_000)
+    expect(p.events.where(operation: "batch_release").count).to eq(1)
+    success(p, "receive", { seat: 2, plan_id: plan.id })
+    expect(p.visits.where(seat: 2, status: "open").first.balance).to eq(300_000)
+    expect(b.reload.balance).to eq(300_000)
+  end
+
+  it "collects current and old visit invoices atomically and idempotently with an unnamed payer" do
+    sign_in(owner)
+    p = activate(pond_for(owner, "pay042"))
+    _, _, plan = catalog(p)
+    success(p, "receive", { seat: 1, plan_id: plan.id, guest_name: "Anh A" })
+    success(p, "receive", { seat: 2, plan_id: plan.id, guest_name: "Anh B" })
+    a, b = p.visits.order(:seat).to_a
+    success(p, "release_unpaid", { visit_id: b.id, confirm_unpaid: true })
+    items = [{ visit_id: a.id, amount: 300_000, expected_balance: 300_000 },
+             { visit_id: b.id, amount: 100_000, expected_balance: 300_000 }]
+    payload = { items: items, payer_visit_id: "", payment_method: "transfer" }
+    command(p, "batch_pay", payload.merge(items: [items[0], items[1].merge(amount: 300_001)]))
+    expect(response.status).to eq(422)
+    expect(a.payments.count).to eq(0)
+    expect(b.payments.count).to eq(0)
+    command(p, "batch_pay", payload.merge(items: [items[0], items[1].merge(expected_balance: 1)]))
+    expect(response.status).to eq(409)
+    command(p, "batch_pay", payload.merge(items: [items[0], items[0]]))
+    expect(response.status).to eq(422)
+    command(p, "batch_pay", payload.merge(items: [items[0], items[1].merge(visit_id: 999999999)]))
+    expect(response.status).to eq(422)
+    expect(a.payments.count).to eq(0)
+    key = SecureRandom.uuid
+    rev = p.reload.revision
+    2.times { success(p, "batch_pay", payload, revision: rev, key: key) }
+    expect(a.reload.status).to eq("open")
+    expect(a.balance).to eq(0)
+    expect(b.reload.status).to eq("released")
+    expect(b.balance).to eq(200_000)
+    expect(a.guest_name).to eq("Anh A")
+    expect(b.guest_name).to eq("Anh B")
+    expect(a.payments.sum(:amount) + b.payments.sum(:amount)).to eq(400_000)
+    expect(a.payments.first.note).to be_nil
+    expect(p.incomes.sum(:amount)).to eq(0)
+    expect(p.events.where(operation: "batch_pay").count).to eq(1)
+    day = Time.current.in_time_zone("Asia/Ho_Chi_Minh").to_date.iso8601
+    get "#{base}/ponds/#{p.pond_id}/finance.json", params: { from: day, to: day }
+    expect(response.status).to eq(200)
+    expect(response.parsed_body["summary"]["payment_received"]).to eq(400_000)
+    get "#{base}/ponds/#{p.pond_id}/billing.json", params: { filter: "active" }
+    expect(response.status).to eq(200)
+    expect(response.parsed_body["rows"].map { |v| v["id"] }).to eq([a.id])
+    get "#{base}/ponds/#{p.pond_id}/billing.json", params: { filter: "debt" }
+    expect(response.status).to eq(200)
+    expect(response.parsed_body["rows"].map { |v| v["id"] }).to eq([b.id])
+    expect(response.parsed_body["active_due"]).to eq(0)
+    expect(response.parsed_body["debt"]).to eq(200_000)
+    get "#{base}/ponds/#{p.pond_id}/billing.json", params: { q: "##{b.id}" }
+    expect(response.parsed_body["rows"].map { |v| v["id"] }).to eq([b.id])
+    get "#{base}/ponds/#{p.pond_id}/billing/#{b.id}.json"
+    expect(response.parsed_body["payments"].sum { |r| r["amount"] }).to eq(100_000)
+    success(p, "batch_pay", { items: [{ visit_id: b.id, amount: 200_000, expected_balance: 200_000 }], payer_visit_id: a.id, payment_method: "cash" })
+    expect(b.reload.status).to eq("paid")
+    expect(b.payments.sum(:amount)).to eq(300_000)
+    expect(b.payments.order(:id).last.note).to include("Anh A")
+    sign_in(other_owner)
+    get "#{base}/ponds/#{p.pond_id}/billing.json"
+    expect(response.status).to eq(404)
+    get "#{base}/ponds/#{p.pond_id}/billing/#{b.id}.json"
+    expect(response.status).to eq(404)
+    command(p, "batch_pay", payload)
+    expect(response.status).to eq(404)
+  end
+
+  it "rejects a batch release containing a seat protected by a running program" do
+    sign_in(owner)
+    p = activate(pond_for(owner, "protected042"))
+    _, _, plan = catalog(p)
+    success(p, "receive", { seat: 1, plan_id: plan.id })
+    success(p, "receive", { seat: 2, plan_id: plan.id })
+    a, b = p.visits.order(:seat).to_a
+    # The bridge guard is independent of any changes to the Live plugin.
+    allow(SoraeManager::TournamentBridge).to receive(:event_scope).and_call_original
+    scope = double("program scope")
+    running = double("running program", status: "running")
+    assignments = double("assignments")
+    allow(assignments).to receive(:booked).and_return(assignments)
+    allow(assignments).to receive(:pluck).with(:seat).and_return([2])
+    allow(running).to receive(:seat_assignments).and_return(assignments)
+    allow(scope).to receive(:where).with(deleted_at: nil, status: %w[open closed running settling]).and_return(scope)
+    allow(scope).to receive(:order).with(:id).and_return(scope)
+    allow(scope).to receive(:lock).and_return(scope)
+    allow(scope).to receive(:to_a).and_return([running])
+    allow(SoraeManager::TournamentBridge).to receive(:event_scope).and_return(scope)
+    command(p, "batch_release", { visit_ids: [a.id, b.id], confirm_release: true, confirm_unpaid: true })
+    expect(response.status).to eq(422)
+    expect(a.reload.status).to eq("open")
+    expect(b.reload.status).to eq("open")
+    expect(a.payments.count + b.payments.count).to eq(0)
+  end
+
 end

@@ -18,7 +18,7 @@ module ::SoraeManager
     ACTIONS = %w[configure save_category save_product save_plan save_customer
       book move_booking cancel_booking receive extend edit_session edit_guest add_service add_services void_line move record_catch void_catch
       checkout pay release link_tournament link_history cancel_visit add_expense void_expense save_program_finance add_income void_income
-      rename_pond archive_pond restore_pond batch_release close_day customer_debt_pay customer_debt_adjust
+      rename_pond archive_pond restore_pond batch_release release_unpaid batch_pay close_day customer_debt_pay customer_debt_adjust
       save_fish_type fish_document fish_settlement book_calendar].freeze
 
     def initialize(profile, actor, payload)
@@ -415,6 +415,53 @@ module ::SoraeManager
       collect!(v, amount)
       v.update!(status: "paid") if v.status == "released" && v.balance.zero?
       { visit_id: v.id, amount: amount, before: before, balance: v.balance, after: v.balance }
+    end
+
+    # Same collection and closing primitives as the existing single-visit commands.
+    # All rows are validated under the controller's profile lock before any writes.
+    def batch_pay
+      items = @data["items"]
+      check!(items.is_a?(Array) && items.length.between?(1, 50), "Chọn từ 1 đến 50 hóa đơn.")
+      valid_number = ->(n) { (n.is_a?(Integer) || n.is_a?(String)) && /\A\d{1,15}\z/.match?(n.to_s) }
+      check!(items.all? { |r| r.is_a?(Hash) && %w[visit_id amount expected_balance].all? { |k| valid_number.call(r[k]) } }, "Danh sách thu không hợp lệ.")
+      ids = items.map { |r| r["visit_id"].to_i }
+      check!(ids.uniq.length == ids.length && ids.all?(&:positive?), "Hóa đơn bị trùng hoặc không hợp lệ.")
+      rows = @p.visits.where(status: %w[open released], id: ids).order(:id).index_by(&:id)
+      check!(rows.size == ids.size, "Có hóa đơn đã thay đổi hoặc không thuộc hồ.")
+      allocations = items.map do |r|
+        v = rows.fetch(r["visit_id"].to_i)
+        amount = r["amount"].to_i
+        balance = v.balance
+        raise Conflict, "Số dư hóa đơn đã thay đổi. Tải lại và kiểm tra." unless balance.positive? && balance == r["expected_balance"].to_i
+        check!(amount.between?(0, balance) && amount <= 200_000_000_000_000, "Số tiền thu không hợp lệ.")
+        [v, amount, balance]
+      end
+      check!(allocations.any? { |_, amount, _| amount.positive? }, "Nhập số tiền thực thu.")
+      method = str("payment_method", 20, required: true)
+      check!(%w[cash transfer other].include?(method), "Hình thức thanh toán không hợp lệ.")
+      payer_id = optional_id("payer_visit_id")
+      payer = payer_id && @p.visits.where(status: %w[open released paid]).find_by(id: payer_id)
+      check!(!payer_id || payer, "Người thanh toán không thuộc hồ hoặc không còn hợp lệ.")
+      note = str("note", 500)
+      if payer
+        name = payer.guest_name.presence || payer.customer&.name.presence || "Khách lẻ"
+        combined = ["Người trả: #{name} (lượt ##{payer.id})", note].compact.join(" · ")
+        check!(combined.length <= 500, "Ghi chú quá dài khi kèm tên người thanh toán.")
+        @data["note"] = combined
+      end
+      details = allocations.filter_map do |v, amount, before|
+        next unless amount.positive?
+        collect!(v, amount)
+        v.update!(status: "paid") if v.status == "released" && v.balance.zero?
+        { visit_id: v.id, seat: v.seat, amount: amount, before: before, after: v.balance }
+      end
+      { received: details.sum { |r| r[:amount] }, method: method, payer_visit_id: payer_id, allocations: details }
+    end
+
+    def release_unpaid
+      v = open_visit
+      check!(v.balance.positive? && @data["confirm_unpaid"] == true, "Xác nhận khách đã ra về và giữ công nợ.")
+      release
     end
 
     def release

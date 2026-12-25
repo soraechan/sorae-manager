@@ -57,9 +57,9 @@ module ::SoraeManager
       check!(ids.all? { |id| /\A\d{1,15}\z/.match?(id.to_s) } && ids.map(&:to_i).uniq.length == ids.length, "Danh sách lượt không hợp lệ.")
       rows = @p.visits.where(id: ids, status: "open").order(:id).to_a
       check!(rows.length == ids.length, "Trạng thái ô đã thay đổi.")
-      # Conservative opt-in: no active tournament or not-yet-ended session.
-      check!(rows.all? { |v| v.ends_at <= Time.current && !v.tournament_links.where(released_at: nil).exists? }, "Có ô chưa hết ca hoặc đang liên kết chương trình.")
-      running = TournamentBridge.event_scope(@p).where(deleted_at: nil,status: %w[running settling])
+      # Active ordinary sessions may be released only after explicit confirmation.
+      check!(rows.all? { |v| !v.tournament_links.where(released_at: nil).exists? }, "Có ô đang liên kết chương trình.")
+      running = TournamentBridge.event_scope(@p).where(deleted_at: nil,status: %w[open closed running settling]).order(:id).lock.to_a.select { |t| %w[running settling].include?(t.status) }
       protected_seats = running.flat_map { |t| t.seat_assignments.booked.pluck(:seat) }.uniq
       check!(rows.none? { |v| protected_seats.include?(v.seat) }, "Có ô đang được giữ trong giải; không trả hàng loạt.")
       check!(@data["confirm_unpaid"] == true || rows.all? { |v| v.balance.zero? }, "Xác nhận giữ công nợ của các ô chưa thu đủ.")

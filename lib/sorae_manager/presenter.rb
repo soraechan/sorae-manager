@@ -52,6 +52,58 @@ module ::SoraeManager
       }
     end
 
+    # A separate, paginated read for the operations-page invoice list. Do not
+    # alter the existing state/finance/report response contracts or money formulas.
+    def billing(filter, query, page)
+      scope = @p.visits.where(status: %w[open released paid])
+      # Open subtotals are not persisted until closing. Use actual active lines,
+      # exactly as Visit#balance does; no cash or credit is counted twice.
+      balance = "((CASE WHEN status = 'open' THEN COALESCE((SELECT SUM(unit_price * quantity) FROM sorae_manager_lines WHERE visit_id = sorae_manager_visits.id AND voided_at IS NULL), 0) ELSE subtotal END) - discount - paid_amount - award_credit - deposit_credit - fish_credit - debt_waiver)"
+      active_due = scope.where(status: "open").sum(Arel.sql(balance))
+      debt = scope.where(status: "released").sum(Arel.sql(balance))
+      manual = @p.manual_debts.sum(Arel.sql("amount - paid - waived"))
+      filtered = case filter
+      when "active" then scope.where(status: "open")
+      when "due" then scope.where(status: "open").where("#{balance} > 0")
+      when "debt" then scope.where(status: "released").where("#{balance} > 0")
+      when "paid" then scope.where("#{balance} = 0")
+      else scope
+      end
+      if query.present?
+        q = query.strip
+        if q.match?(/\A#\d{1,15}\z/)
+          filtered = filtered.where(id: q.delete_prefix("#").to_i)
+        elsif q.match?(/\Aô\s*\d{1,3}\z/i)
+          filtered = filtered.where(seat: q.gsub(/[^0-9]/, "").to_i)
+        else
+          pattern = "%#{ActiveRecord::Base.sanitize_sql_like(q)}%"
+          filtered = filtered.where("guest_name ILIKE :q OR guest_phone ILIKE :q OR CAST(seat AS TEXT) = :exact OR CAST(id AS TEXT) = :exact OR (guest_name IS NULL AND :guest ILIKE :q)", q: pattern, exact: q, guest: "Khách lẻ")
+        end
+      end
+      status_counts = scope.group(:status).count
+      counts = { all: status_counts.values.sum, active: status_counts.fetch("open", 0),
+        due: scope.where(status: "open").where("#{balance} > 0").count,
+        debt: scope.where(status: "released").where("#{balance} > 0").count,
+        paid: scope.where("#{balance} = 0").count }
+      count = filtered.count
+      page = [page, [1, (count + PAGE_SIZE - 1) / PAGE_SIZE].max].min
+      rows = filtered.order(Arel.sql("CASE WHEN #{balance} > 0 THEN 0 ELSE 1 END"), Arel.sql("CASE WHEN status = 'open' THEN 0 ELSE 1 END"), id: :desc)
+        .offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).includes(:lines, :customer).map do |v|
+          active = v.lines.reject(&:voided_at)
+          subtotal = active.sum { |l| l.unit_price * l.quantity }
+          v.slice(:id, :seat, :status, :started_at, :closed_at, :paid_amount, :discount, :award_credit, :deposit_credit, :fish_credit, :debt_waiver).merge(
+            guest_name: v.guest_name.presence || v.customer&.name, subtotal: subtotal,
+            balance: subtotal - v.discount - v.paid_amount - v.award_credit - v.deposit_credit - v.fish_credit - v.debt_waiver)
+        end
+      { revision: @p.revision, active_due: active_due, debt: debt, manual_debt: manual, counts: counts, total: count, page: page, rows: rows }
+    end
+
+    def billing_detail(v, page)
+      scope = v.payments.order(paid_at: :desc, id: :desc)
+      { visit: visit_row(v), page: page, payment_count: scope.count,
+        payments: scope.offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).map { |r| r.slice(:id, :amount, :payment_method, :paid_at, :note, :actor_id) } }
+    end
+
     def state
       visits = @p.visits.where(status: "open").includes(:lines, :catches).order(:seat).map { |v| visit_row(v) }
       debts = @p.visits.where(status: "released").order(closed_at: :desc, id: :desc)
