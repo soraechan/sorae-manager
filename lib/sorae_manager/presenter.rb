@@ -105,6 +105,13 @@ module ::SoraeManager
         payments: scope.offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).map { |r| r.slice(:id, :amount, :payment_method, :paid_at, :note, :actor_id) } }
     end
 
+    def plan_rows
+      rows = @p.plans.order(:minutes,:id).to_a
+      order = Array(@p.module_settings["plan_order"])
+      rows.sort_by! { |r| order.index(r.id) || order.length + rows.index(r) } if order.any?
+      rows.map { |r| r.slice(:id,:name,:minutes,:price,:active).merge(group_id: (@p.module_settings["plan_groups_by_id"] || {})[r.id.to_s]) }
+    end
+
     def state
       visits = @p.visits.where(status: "open").includes(:lines, :catches).order(:seat).map { |v| visit_row(v) }
       # Additive summaries for active-seat cards, with grouped queries instead
@@ -133,7 +140,7 @@ module ::SoraeManager
       events = ::SoraeTournaments::Tournament.where(pond_id: @p.pond_id, owner_id: @p.pond.owner_id, deleted_at: nil)
         .order(Arel.sql("CASE WHEN status IN ('open','running','settling') THEN 0 ELSE 1 END"), starts_at: :desc).limit(100).map do |t|
           policy = policies[t.id]
-          t.slice(:id, :title, :status, :program_kind, :public_slug, :starts_at, :ends_at, :mode, :capacity, :fee_vnd).merge(competition: t.competition?,
+          t.slice(:id, :title, :status, :program_kind, :public_slug, :starts_at, :ends_at, :mode, :capacity, :fee_vnd).merge(competition: t.competition?, booked_count: t.seat_assignments.booked.count,
             fee_mode: policy&.fee_mode || "base", surcharge: policy&.surcharge || 0, budget: policy&.budget || 0)
         end
       {
@@ -142,7 +149,8 @@ module ::SoraeManager
         now: Time.current.iso8601,
         categories: @p.categories.order(:name).map { |r| r.slice(:id, :name, :active) },
         products: @p.products.order(:name).map { |r| r.slice(:id, :category_id, :name, :unit, :price, :active) },
-        plans: @p.plans.order(:minutes, :id).map { |r| r.slice(:id, :name, :minutes, :price, :active) },
+        plans: plan_rows,
+        plan_groups: Array(@p.module_settings["plan_groups"]),
         customers: @p.customers.order(:name, :id).map do |r|
           r.slice(:id, :name, :phone, :tier, :note, :active).merge(
             debt: customer_debt.fetch(r.id,0), visits: counts.fetch(r.id, 0), spent: stats.fetch(r.id, 0), last_visit: dates[r.id]&.iso8601)
@@ -156,7 +164,7 @@ module ::SoraeManager
         calendar_bookings: @p.bookings.where(status: "reserved").where.not(ends_at: nil).order(:arrival_at,:id).limit(1000).map { |r| BusinessReport.booking_row(r) },
         protected_seats: protected_seats,
         booking_total: @p.bookings.where(status: "reserved").count,
-        fish_types: @p.fish_types.order(:name,:id).map { |r| r.slice(:id,:name,:buy_price,:wholesale_price,:retail_price,:buy_active,:stock_grams,:stock_cost) },
+        fish_types: @p.fish_types.order(:name,:id).map { |r| r.slice(:id,:name,:buy_price,:wholesale_price,:retail_price,:buy_active,:stock_grams,:stock_cost,:catalog_active,:catalog_group) },
         fish_documents: @p.fish_documents.order(id: :desc).limit(100).map { |r| BusinessReport.fish_row(r) },
         fish_open_documents: @p.fish_documents.where("total > cash_settled + offset_amount + invoice_amount").order(id: :desc).limit(100).map { |r| BusinessReport.fish_row(r) },
         day_closes: @p.day_closes.order(business_day: :desc).limit(100).map { |r| r.slice(:id,:business_day,:actor_id,:snapshot,:created_at) },

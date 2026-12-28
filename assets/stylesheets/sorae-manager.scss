@@ -281,3 +281,39 @@
     .sm-catalog-heading .sm-toolbar { flex-wrap:wrap; }
   }
 }
+
+/* 0.4.5: only navigation and the requested settings / fish / event areas.
+   Existing seat map, invoice, dialogs, and other rules are unchanged. */
+.sm-shell .sm-nav-v045 {
+  .btn { --sm-nav-color: #397d9c; background: color-mix(in srgb, var(--sm-nav-color) 13%, var(--secondary)); border: 1px solid color-mix(in srgb, var(--sm-nav-color) 34%, var(--primary-low)); color: var(--primary); display: inline-flex; align-items: center; justify-content: center; gap: .35rem; min-height: 2.6rem; }
+  .sm-nav-teal { --sm-nav-color: #187969; }
+  .sm-nav-blue { --sm-nav-color: #397dba; }
+  .sm-nav-purple { --sm-nav-color: #825cb1; }
+  .sm-nav-green { --sm-nav-color: #29835c; }
+  .sm-nav-amber { --sm-nav-color: #b18433; }
+  .sm-nav-gray { --sm-nav-color: #70818b; }
+  .btn.sm-active { background: color-mix(in srgb, var(--sm-nav-color) 75%, #10282d); color: #fff; border-color: var(--sm-nav-color); font-weight: 700; }
+  .btn:focus-visible { outline: 2px solid var(--tertiary); outline-offset: 2px; }
+}
+.sm-shell .sm-settings-v045, .sm-shell .sm-live-v045 {
+  .sm-config-group { border: 1px solid var(--primary-low); border-radius: .65rem; margin: .7rem 0; padding: .7rem .85rem; background: var(--secondary); }
+  .sm-config-group summary { cursor: pointer; padding: .35rem 0; font-weight: 700; color: var(--tertiary); }
+  .sm-row { flex-wrap: wrap; }
+  .sm-config-group .sm-row:last-child { border-bottom: 0; }
+  .sm-category-blue { border-left: 4px solid #397dba; }
+  .sm-category-green { border-left: 4px solid #29835c; }
+  .sm-category-amber { border-left: 4px solid #b18433; }
+  .sm-category-purple { border-left: 4px solid #825cb1; }
+  .sm-category-teal { border-left: 4px solid #187969; }
+  .sm-category-gray { border-left: 4px solid #70818b; }
+  .sm-toolbar input, .sm-toolbar select { min-width: 0; max-width: 100%; }
+}
+@media (max-width: 760px) {
+  .sm-shell .sm-nav-v045 .btn { flex: 1 1 29%; min-width: 0; white-space: normal; text-align: center; }
+}
+.sm-shell .sm-fish-v045 {
+  > .sm-title h2 { color: var(--tertiary); }
+  .sm-receipt { border-left: 3px solid color-mix(in srgb, #187969 65%, var(--primary-low)); }
+  .sm-receipt .sm-report-grid { margin-top: .5rem; }
+  .sm-row { flex-wrap: wrap; }
+}

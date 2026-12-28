@@ -27,6 +27,63 @@ module ::SoraeManager
       { module: key, before: current[key], enabled: enabled }
     end
 
+    def save_quick_visibility
+      key = str("key", 20, required: true)
+      check!((ModulePolicy::QUICK - ModulePolicy::QUICK_CORE).include?(key), "Nút này không thể ẩn.")
+      hidden = ModulePolicy.hidden_quick(@p)
+      hidden = bool("hidden") ? (hidden | [key]) : (hidden - [key])
+      @p.update!(module_settings: @p.module_settings.merge("hidden_quick"=>hidden))
+      { key: key, hidden: hidden.include?(key) }
+    end
+
+    def save_fish_catalog
+      r = find_or_new(@p.fish_types)
+      check!(r.persisted? || @p.fish_types.count < 500, "Tối đa 500 loại cá mỗi hồ.")
+      name = str("name",80,required: true)
+      unique_name!(@p.fish_types,r,name)
+      unit = str("unit",8,required: true)
+      check!(%w[head gram].include?(unit), "Chọn đơn vị quản lý.")
+      check!(!@p.fish_movements.where(fish_type_id:r.id).exists? || r.tracking_unit == unit, "Không đổi đơn vị khi đã có lịch sử.")
+      group = str("catalog_group",20,required: true)
+      check!(%w[black carp grass other].include?(group), "Nhóm cá không hợp lệ.")
+      r.update!(name: name,catalog_group: group,catalog_active: bool("active"),tracking_unit: unit)
+      { fish_type_id:r.id, name:r.name, active:r.catalog_active }
+    end
+
+    def save_plan_group
+      config = @p.module_settings.deep_dup
+      groups = Array(config["plan_groups"])
+      id = str("group_id",40)
+      group = id && groups.find { |g| g["id"] == id }
+      check!(!id || group, "Nhóm ca không tồn tại.")
+      check!(group || groups.length < 30, "Tối đa 30 nhóm ca.")
+      name = str("name",80,required: true)
+      check!(groups.none? { |g| g != group && g["name"].downcase == name.downcase }, "Tên nhóm đã có.")
+      color = str("color",12,required: true)
+      check!(%w[blue green amber purple teal gray].include?(color), "Màu không hợp lệ.")
+      if group
+        group.merge!("name"=>name, "color"=>color)
+      else
+        groups << {"id"=>SecureRandom.uuid, "name"=>name, "color"=>color}
+      end
+      @p.update!(module_settings: config.merge("plan_groups"=>groups))
+      { groups: groups }
+    end
+
+    def order_plan
+      config = @p.module_settings.deep_dup
+      order = @data["order"]
+      if @data["group"] == "groups"
+        groups = Array(config["plan_groups"])
+        check!(order.is_a?(Array) && order.all? { |x| x.is_a?(String) } && order.sort==groups.map { |g| g["id"] }.sort, "Danh sách nhóm không hợp lệ.")
+        @p.update!(module_settings: config.merge("plan_groups"=>order.map { |id| groups.find { |g| g["id"] == id } }))
+        return { groups: order }
+      end
+      check!(order.is_a?(Array) && order.all? { |x| x.is_a?(Integer) } && order.sort==@p.plans.pluck(:id).sort, "Danh sách ca không hợp lệ.")
+      @p.update!(module_settings: config.merge("plan_order"=>order))
+      { order: order }
+    end
+
     def order_modules
       group = str("group", 20, required: true)
       allowed = { "nav"=>ModulePolicy::NAV, "quick"=>ModulePolicy::QUICK }[group]
@@ -43,9 +100,9 @@ module ::SoraeManager
       user = ::User.find_by(username_lower: username.delete_prefix("@").downcase)
       check!(user && user.active? && !user.suspended? && !user.staged? && user.id != @p.pond.owner_id, "Tài khoản không hợp lệ hoặc là chủ hồ.")
       permissions = @data["permissions"]
-      check!(permissions.is_a?(Array) && permissions.all? { |r| r.is_a?(String) && (ModulePolicy::STAFF_ACTIONS + ["full_read"]).include?(r) }, "Quyền không hợp lệ.")
+      check!(permissions.is_a?(Array) && permissions.all? { |r| r.is_a?(String) && (ModulePolicy::STAFF_ACTIONS + ["full_read","operational_read"]).include?(r) }, "Quyền không hợp lệ.")
       permissions = permissions.uniq
-      check!(permissions.include?("full_read") || (permissions - ModulePolicy::LIMITED).empty?, "Quyền điều hành tài chính và khách hàng cần cấp quyền xem đầy đủ một cách rõ ràng.")
+      check!(permissions.include?("full_read") || (permissions - ModulePolicy::LIMITED).empty? || (permissions.include?("operational_read") && (permissions - ModulePolicy::STAFF_LEVELS["3"][:permissions]).empty?), "Quyền điều hành tài chính và khách hàng cần cấp quyền xem đầy đủ một cách rõ ràng.")
       row = optional_id("member_id") ? item(@p.members,"member_id") : @p.members.find_or_initialize_by(user_id: user.id)
       check!(row.user_id==user.id,"Không đổi username khi sửa quyền; thu hồi rồi thêm tài khoản mới.")
       check!(row.persisted? || @p.members.count < 10, "Tối đa 10 tài khoản được chia sẻ cho mỗi hồ.")
@@ -83,7 +140,7 @@ module ::SoraeManager
     end
 
     def tracked_fish
-      f = item(@p.fish_types.where.not(tracking_unit: nil), "fish_type_id")
+      f = item(@p.fish_types.where(catalog_active: true).where.not(tracking_unit: nil), "fish_type_id")
       check!(f.inventory_ready?, "Hãy đối soát tồn đầu kỳ của loại cá trước.")
       f
     end
@@ -189,8 +246,9 @@ module ::SoraeManager
       v = open_visit
       check!(!v.tournament_links.where(released_at: nil).exists?, "Báo cá giải trong SORAE TRỰC TIẾP; không nhập trùng.")
       f = tracked_fish
-      qty = f.tracking_unit=="head" ? int("quantity",1,1000) : 1
+      qty = @data["quantity"].blank? ? 1 : int("quantity",1,1000)
       grams = @data["grams"].blank? ? nil : int("grams",1,1_000_000_000)
+      check!(f.tracking_unit=="head" || grams.nil? || qty==1,"Cân từng con hoặc báo số lượng không cân.")
       units = f.tracking_unit=="head" ? qty : grams
       outcome = str("outcome",20,required: true)
       check!(%w[pending release keep flip].include?(outcome),"Chọn cách xử lý cá.")
@@ -199,7 +257,7 @@ module ::SoraeManager
       check!(v.catches.count < 2000,"Đã đạt giới hạn báo cá.")
       at = managed_time
       note = str("note",500)
-      c = v.catches.create!(quantity: qty, grams: (qty==1 && grams && grams<=1_000_000 ? grams : nil),species: f.name,note: note)
+      c = v.catches.create!(quantity: qty, grams: (qty==1 && grams && grams<=1_000_000 ? grams : nil),species: f.name,fish_type_id:f.id,note: note)
       snapshot = reward_snapshot(f.id,at,outcome=="flip" ? %w[flip ring] : %w[ring])
       r = movement!(f,"catch",at: at,units: units,weight: grams,lake: outcome=="keep" ? -units : 0,outcome: outcome,visit_id: v.id,catch_id: c.id,note: note,reward_snapshot: snapshot)
       { visit_id: v.id, catch_id: c.id, movement_id: r.id, outcome: outcome }

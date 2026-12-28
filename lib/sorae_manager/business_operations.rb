@@ -182,6 +182,7 @@ module ::SoraeManager
       items = rows.map do |raw|
         check!(/\A\d{1,15}\z/.match?(raw["fish_type_id"].to_s), "Loại cá không hợp lệ.")
         f = @p.fish_types.find(raw["fish_type_id"])
+        check!(kind == "adjust" || f.catalog_active?, "Loại cá đã ngừng sử dụng.")
         check!(kind != "buy" || f.buy_active?, "Loại cá đã ngừng thu mua.")
         g = fish_grams(raw["kg"])
         pr = raw["price"].to_s

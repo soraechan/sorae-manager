@@ -44,6 +44,11 @@ module ::SoraeManager
       name = params[:name].is_a?(String) ? params[:name].strip : ""
       address = params[:address].is_a?(String) ? params[:address].strip : ""
       raise RuleError, "Nhập tên hồ (tối đa 140 ký tự) và địa chỉ (250 ký tự)." unless name.present? && name.length <= 140 && address.present? && address.length <= 250
+      count = params[:seat_count]
+      warning = params[:warning_minutes].presence || "30"
+      if count.present?
+        raise RuleError, "Số ô 1–500, nhắc trước 1–180 phút." unless /\A\d{1,3}\z/.match?(count.to_s) && count.to_i.between?(1,500) && /\A\d{1,3}\z/.match?(warning.to_s) && warning.to_i.between?(1,180)
+      end
       pond = nil
       current_user.with_lock do
         authorize!
@@ -57,6 +62,14 @@ module ::SoraeManager
           base = name.tr("đĐ","dD").parameterize.sub(/\Aho-cau-/, "")[0, 115].presence || "sorae"
           slug = "ho-cau-#{base}-#{SecureRandom.hex(6)}"
           pond = own_ponds.create!(name: name, address: address, slug: slug)
+        end
+        if count.present?
+          pond.with_lock do
+            Profile.find_or_create_by!(pond_id: pond.id) do |p|
+              p.seat_count = count.to_i
+              p.warning_minutes = warning.to_i
+            end
+          end
         end
       end
       render json: { ponds: pond_rows, pond_id: pond.id }, status: :created

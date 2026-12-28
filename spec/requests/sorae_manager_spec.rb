@@ -643,7 +643,7 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     pond = pond_for(owner,"settings-v0441")
     p = activate(pond)
     extension = response.parsed_body.fetch("extension")
-    expect(extension).to include("release"=>"0.4.4.1","owner"=>true,"members"=>[])
+    expect(extension).to include("release"=>"0.4.5","owner"=>true,"members"=>[])
     expect(extension.fetch("enabled").keys.sort).to eq(SoraeManager::ModulePolicy::DEFAULTS.keys.sort)
     expect(extension.fetch("nav")).to eq(SoraeManager::ModulePolicy::NAV)
     expect(extension.fetch("quick")).to eq(SoraeManager::ModulePolicy::QUICK)
@@ -667,6 +667,77 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     sign_in(owner)
     success(p,"remove_member",{member_id: member.id})
     expect(response.parsed_body.dig("extension","members")).to be_empty
+  end
+
+  it "creates a configured pond without a second activation and does not overwrite an existing profile" do
+    sign_in(owner)
+    post "#{base}/ponds.json",params:{name:"Hồ mới 045",address:"Hà Nội",seat_count:72,warning_minutes:30}
+    expect(response.status).to eq(201)
+    p = SoraeManager::Profile.find_by!(pond_id:response.parsed_body.fetch("pond_id"))
+    expect(p.seat_count).to eq(72)
+    expect(p.warning_minutes).to eq(30)
+    post "#{base}/ponds.json",params:{name:"Hồ mới 045",address:"Hà Nội",seat_count:12,warning_minutes:15}
+    expect(response.status).to eq(201)
+    expect(p.reload.seat_count).to eq(72)
+  end
+
+  it "shares the hidden quick layout, protects required actions and rejects staff configuration" do
+    sign_in(owner)
+    p=activate(pond_for(owner,"quick-045"))
+    success(p,"save_quick_visibility",{key:"service",hidden:true})
+    command(p,"save_quick_visibility",{key:"pay",hidden:true})
+    expect(response.status).to eq(422)
+    success(p,"save_member",{username:viewer.username,permissions:SoraeManager::ModulePolicy.levels["1"][:permissions]})
+    sign_in(viewer)
+    get "#{base}/ponds/#{p.pond_id}.json"
+    expect(response.parsed_body.dig("extension","hidden_quick")).to eq(["service"])
+    command(p,"save_quick_visibility",{key:"service",hidden:false})
+    expect(response.status).to eq(403)
+  end
+
+  it "includes ordinary unweighed reports in daily totals and keeps cross-pond catalog IDs scoped" do
+    sign_in(owner)
+    p=activate(pond_for(owner,"fish-045"))
+    other=activate(pond_for(owner,"fish-045-other"))
+    catalog(p)
+    success(p,"save_fish_catalog",{name:"Trắm đen",catalog_group:"black",unit:"head",active:true})
+    success(other,"save_fish_catalog",{name:"Cá chép",catalog_group:"carp",unit:"gram",active:true})
+    success(p,"receive",{seat:1,plan_id:p.plans.first.id})
+    v=p.visits.first
+    f=p.fish_types.first
+    data=success(p,"record_catch",{visit_id:v.id,fish_type_id:f.id,quantity:3})
+    expect(data.dig("extension","today","catches")).to include(a_hash_including("name"=>"Trắm đen","units"=>3,"outcome"=>"reported"))
+    command(p,"record_catch",{visit_id:v.id,fish_type_id:other.fish_types.first.id,quantity:1})
+    expect(response.status).to eq(404)
+    success(p,"save_fish_catalog",{id:f.id,name:f.name,catalog_group:"black",unit:"head",active:false})
+    command(p,"record_catch",{visit_id:v.id,fish_type_id:f.id,quantity:1})
+    expect(response.status).to eq(404)
+    expect(v.catches.count).to eq(1)
+  end
+
+  it "does not expose global finances to operational and cashier levels" do
+    sign_in(owner)
+    p=activate(pond_for(owner,"level-045"))
+    catalog(p)
+    success(p,"receive",{seat:1,plan_id:p.plans.first.id})
+    success(p,"save_member",{username:viewer.username,permissions:SoraeManager::ModulePolicy.levels["2"][:permissions]})
+    sign_in(viewer)
+    get "#{base}/ponds/#{p.pond_id}.json"
+    expect(response.parsed_body["staff_limited"]).to eq(true)
+    expect(response.parsed_body["visits"].first).not_to have_key("balance")
+    expect(response.parsed_body).not_to have_key("summary")
+    command(p,"pay",{visit_id:p.visits.first.id,amount:1,payment_method:"cash"})
+    expect(response.status).to eq(403)
+    get "#{base}/ponds/#{p.pond_id}/report.json"
+    expect(response.status).to eq(403)
+    sign_in(owner)
+    success(p,"save_member",{username:viewer.username,permissions:SoraeManager::ModulePolicy.levels["3"][:permissions]})
+    sign_in(viewer)
+    get "#{base}/ponds/#{p.pond_id}.json"
+    expect(response.parsed_body["visits"].first.fetch("balance")).to eq(300000)
+    expect(response.parsed_body).not_to have_key("summary")
+    get "#{base}/ponds/#{p.pond_id}/report.json"
+    expect(response.status).to eq(403)
   end
 
   it "snapshots flip rates and offsets only real outstanding debt without new cash income" do

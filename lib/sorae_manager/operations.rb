@@ -23,7 +23,7 @@ module ::SoraeManager
       checkout pay release link_tournament link_history cancel_visit add_expense void_expense save_program_finance add_income void_income
       rename_pond archive_pond restore_pond batch_release release_unpaid batch_pay close_day customer_debt_pay customer_debt_adjust
       save_fish_type fish_document fish_settlement book_calendar grant_visit_reward
-      save_modules order_modules save_member remove_member inventory_type inventory_reconcile inventory_stock
+      save_modules order_modules save_quick_visibility save_fish_catalog save_plan_group order_plan save_member remove_member inventory_type inventory_reconcile inventory_stock
       managed_catch resolve_fish void_managed_catch save_reward_rule claim_reward settle_reward void_reward].freeze
 
     def initialize(profile, actor, payload)
@@ -110,6 +110,7 @@ module ::SoraeManager
       check!(!@p.visits.where(status: "open").where("seat > ?", count).exists? &&
         !@p.bookings.where(status: "reserved").where("seat > ?", count).exists?, "Không thể giảm số ô khi vẫn có khách hoặc đặt chỗ ở ô bị bỏ.")
       TournamentBridge.check_capacity!(@p, count)
+      rename_pond if @data.key?("name") || @data.key?("address")
       @p.update!(seat_count: count, warning_minutes: int("warning_minutes", 1, 180))
       { profile_id: @p.id }
     end
@@ -143,6 +144,14 @@ module ::SoraeManager
       check!(r.persisted? || @p.plans.count < 100, "Tối đa 100 loại ca câu.")
       before = r.persisted? ? r.slice(:name, :minutes, :price, :active) : nil
       r.update!(name: name, minutes: int("minutes", 1, 1440), price: int("price", 0, MAX_MONEY), active: bool("active"))
+      if @data.key?("group_id")
+        group = str("group_id", 40)
+        config = @p.module_settings.deep_dup
+        check!(group.nil? || Array(config["plan_groups"]).any? { |g| g["id"] == group }, "Nhóm ca không hợp lệ.")
+        config["plan_groups_by_id"] ||= {}
+        config["plan_groups_by_id"][r.id.to_s] = group
+        @p.update!(module_settings: config)
+      end
       { plan_id: r.id, before: before, after: r.slice(:name, :minutes, :price, :active) }
     end
 
@@ -376,12 +385,18 @@ module ::SoraeManager
     def record_catch
       v = open_visit
       check!(!v.tournament_links.where(released_at: nil).exists?, "Lượt đang liên kết giải: dùng Báo / cân cá trong Giải đấu để tính giải một lần.")
-      check!(!ModulePolicy.on?(@p,"inventory") || !@p.fish_types.where(inventory_ready: true).exists?, "Dùng báo cá theo loại trong quản lý tồn cá.")
+      type_id = optional_id("fish_type_id")
+      f = type_id && @p.fish_types.where(catalog_active: true).find(type_id)
+      if f && ModulePolicy.on?(@p,"inventory") && f.inventory_ready?
+        ModulePolicy.check_staff!(@p,@actor,"managed_catch",@data)
+        @data["outcome"] ||= "pending"
+        return managed_catch
+      end
       qty = int("quantity", 1, 1000)
       grams = @data["grams"].blank? ? nil : int("grams", 1, 1_000_000)
       check!(grams.nil? || qty == 1, "Cân từng con hoặc báo số lượng không cân.")
       check!(v.catches.count < 2000, "Đã đạt giới hạn báo cá cho lượt này.")
-      r = v.catches.create!(quantity: qty, grams: grams, species: str("species", 80), note: str("note", 500))
+      r = v.catches.create!(quantity: qty, grams: grams, species: f ? f.name : str("species", 80), fish_type_id: f&.id, note: str("note", 500))
       { visit_id: v.id, catch_id: r.id, quantity: qty, grams: grams }
     end
 

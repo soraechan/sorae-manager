@@ -11,6 +11,23 @@ module ::SoraeManager
     }.freeze
     NAV = %w[seats services customers reports finance settings live fish business inventory].freeze
     QUICK = %w[report weigh service extend move edit pay release buy sell history reward flip ring].freeze
+    QUICK_CORE = %w[pay release history].freeze
+    STAFF_LEVELS = {
+      "1"=>{label: "Báo cá", permissions: %w[record_catch managed_catch]},
+      "2"=>{label: "Điều hành ô", permissions: %w[operational_read receive extend move edit_session add_service add_services record_catch managed_catch]},
+      "3"=>{label: "Thu ngân", permissions: %w[operational_read receive extend move edit_session add_service add_services record_catch managed_catch pay release release_unpaid checkout]},
+      "4"=>{label: "Quản lý vận hành & tài chính", permissions: %w[full_read book book_calendar move_booking cancel_booking receive extend edit_session edit_guest add_service add_services void_line move record_catch void_catch checkout pay release cancel_visit add_expense add_income batch_release release_unpaid batch_pay close_day customer_debt_pay save_customer fish_document fish_settlement grant_visit_reward managed_catch resolve_fish inventory_stock claim_reward settle_reward]},
+      "5"=>{label: "Quản lý toàn bộ nghiệp vụ", permissions: nil}
+    }.freeze
+    def self.levels
+      STAFF_LEVELS.transform_values { |r| r.merge(permissions: r[:permissions] || (STAFF_ACTIONS + ["full_read"])) }
+    end
+    def self.level_for(perms)
+      levels.find { |_,r| r[:permissions].sort == perms.sort }&.first || "custom"
+    end
+    def self.hidden_quick(p)
+      Array((p.module_settings || {})["hidden_quick"]) & (QUICK - QUICK_CORE)
+    end
     ACTION_MODULE = {
       "save_category"=>"services", "save_product"=>"services", "add_service"=>"services", "add_services"=>"services",
       "save_customer"=>"customers", "book"=>"booking", "book_calendar"=>"booking", "move_booking"=>"booking",
@@ -20,7 +37,7 @@ module ::SoraeManager
       "link_tournament"=>"live", "link_history"=>"live", "save_program_finance"=>"live",
       "inventory_type"=>"inventory", "inventory_reconcile"=>"inventory", "inventory_stock"=>"inventory"
     }.freeze
-    OWNER_ONLY = %w[configure rename_pond archive_pond restore_pond save_modules order_modules save_member remove_member
+    OWNER_ONLY = %w[configure rename_pond archive_pond restore_pond save_modules order_modules save_quick_visibility save_fish_catalog save_plan_group order_plan save_member remove_member
       save_reward_rule inventory_type inventory_reconcile save_plan save_category save_product save_fish_type
       link_tournament link_history save_program_finance].freeze
     STAFF_ACTIONS = %w[book book_calendar move_booking cancel_booking receive extend edit_session edit_guest add_service add_services
@@ -78,7 +95,11 @@ module ::SoraeManager
       return if owner?(p,actor)
       raise Discourse::InvalidAccess if OWNER_ONLY.include?(op)
       perms = permissions(p,actor)
-      raise Discourse::InvalidAccess unless STAFF_ACTIONS.include?(op) && perms.include?(op) && (perms.include?("full_read") || LIMITED.include?(op))
+      raise Discourse::InvalidAccess unless STAFF_ACTIONS.include?(op) && perms.include?(op) && (perms.include?("full_read") || LIMITED.include?(op) || (perms.include?("operational_read") && STAFF_LEVELS["3"][:permissions].include?(op)))
+      if perms.include?("operational_read") && !perms.include?("full_read")
+        raise Discourse::InvalidAccess if data["customer_id"].present? || data["old_debt_amount"].to_i.positive?
+        raise Discourse::InvalidAccess if data["visit_id"].present? && !p.visits.where(status: "open", id: data["visit_id"]).exists?
+      end
       # Manager delegation must never implicitly delegate Live control.
       raise Discourse::InvalidAccess if data["tournament_id"].present?
       ids = [data["visit_id"], *Array(data["visit_ids"]), *Array(data["items"]).filter_map { |r| r.is_a?(Hash) ? r["visit_id"] : nil }].compact
