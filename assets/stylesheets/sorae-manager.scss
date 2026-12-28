@@ -420,3 +420,14 @@
 @media(max-width:360px) {
   .sm-shell .sm-customer-panel .sm-customer-v046 .sm-customer-actions { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
+
+/* 0.4.7: only newly introduced elements; existing layout untouched. */
+.sm-shell {
+  .sm047-dashboard { margin-block: .45rem; }
+  .sm047-dashboard > summary { cursor: pointer; font-weight: 600; padding: .35rem; }
+  .sm047-log { display: block; width: 100%; text-align: start; white-space: normal; margin-block: .25rem; padding: .5rem; }
+  .sm047-avatar { width: 36px; height: 36px; object-fit: cover; border-radius: 50%; vertical-align: middle; }
+  .sm047-proof { padding: .5rem; border: 1px solid var(--primary-low); border-radius: .4rem; }
+  .sm047-thumb { display:inline-flex; align-items:center; gap:.4rem; margin:.3rem; }
+  .sm047-thumb img { width:68px; height:68px; object-fit:cover; border-radius:.3rem; }
+}

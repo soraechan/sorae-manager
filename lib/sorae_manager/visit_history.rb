@@ -70,7 +70,7 @@ module ::SoraeManager
           by_expense[d["expense_id"]] = e
         end
       end
-      money = ->(n) { "#{n.to_i.to_s.reverse.scan(/.{1,3}/).join('.').reverse}đ" }
+      money = ->(n) { "#{n.to_i.to_s.reverse.scan(/.{1,3}/).join(',').reverse}đ" }
       titles = { "receive" => "Nhận ô", "extend" => "Nối ca", "edit_session" => "Sửa giờ câu",
         "edit_guest" => "Sửa thông tin cần thủ", "move" => "Đổi ô", "release" => "Trả ô",
         "release_unpaid" => "Trả ô chưa thu đủ", "batch_release" => "Trả ô hàng loạt",
@@ -112,12 +112,23 @@ module ::SoraeManager
       end
       @v.catches.each do |r|
         detail = [r.species, "#{r.quantity} cá", r.grams ? "#{r.grams / 1000.0} kg" : "Chưa cân", r.note].compact.join(" · ")
-        add.call("catch-#{r.id}", "fish", "Báo cá / cân cá", r.created_at, by_catch[r.id]&.actor_id, detail, voided: r.voided_at.present?)
+        add.call("catch-#{r.id}", "fish", "Báo cá / cân cá", r.occurred_at || r.created_at, by_catch[r.id]&.actor_id, detail, voided: r.voided_at.present?)
       end
       if TournamentBridge.supported? && defined?(::SoraeTournaments::Weighing) && ::SoraeTournaments::Weighing.column_names.include?("manager_visit_id")
         ::SoraeTournaments::Weighing.where(manager_visit_id: @v.id, tournament_id: @v.tournament_links.select(:tournament_id)).each do |r|
           add.call("live-#{r.id}", "fish", "Báo cá trong giải", r.weighed_at, r.verified_by_id,
             [r.species, r.weight_grams ? "#{r.weight_grams / 1000.0} kg" : "Chưa cân", r.weigh_note].compact.join(" · "), voided: r.voided_at.present?)
+        end
+      end
+      @p.reward_claims.where(visit_id:@v.id).each do |r|
+        add.call("claim-#{r.id}","reward",r.kind=="flip" ? "Lật vợt" : "Thưởng khuyên",r.created_at,r.actor_id,[r.name,r.gift_name,"Còn trả #{money.call(r.balance)}"].compact.join(" · "),amount:r.amount,voided:r.voided_at.present?)
+      end
+      audit.each do |e|
+        if %w[resolve_fish void_managed_catch].include?(e.operation)
+          add.call("event-#{e.id}",e.operation=="void_reward" ? "reward" : "fish",{"resolve_fish"=>"Xử lý cá","void_managed_catch"=>"Hủy báo cá","void_reward"=>"Hủy thưởng"}[e.operation],e.created_at,e.actor_id,e.details["reason"] || e.details["outcome"])
+        end
+        if Array(e.details["image_ids"]).any?
+          add.call("proof-#{e.id}","payment","Ảnh chứng từ",e.created_at,e.actor_id,e.operation,image_ids:e.details["image_ids"])
         end
       end
       @v.payments.each do |r|

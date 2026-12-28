@@ -45,13 +45,13 @@ module ::SoraeManager
       "link_tournament"=>"live", "link_history"=>"live", "save_program_finance"=>"live",
       "inventory_type"=>"inventory", "inventory_reconcile"=>"inventory", "inventory_stock"=>"inventory"
     }.freeze
-    OWNER_ONLY = %w[configure rename_pond archive_pond restore_pond save_modules order_modules save_layout save_overview_mode save_quick_visibility save_fish_catalog save_plan_group order_plan save_member remove_member
+    OWNER_ONLY = %w[configure rename_pond archive_pond restore_pond save_modules order_modules save_layout save_overview_mode save_dashboard delete_customer save_quick_visibility save_fish_catalog save_plan_group order_plan save_member remove_member
       save_reward_rule inventory_type inventory_reconcile save_plan save_category save_product save_fish_type
       link_tournament link_history save_program_finance].freeze
     STAFF_ACTIONS = %w[book book_calendar move_booking cancel_booking receive extend edit_session edit_guest add_service add_services
       void_line move record_catch void_catch checkout pay release cancel_visit add_expense void_expense add_income void_income
       batch_release release_unpaid batch_pay close_day customer_debt_pay customer_debt_adjust save_customer fish_document fish_settlement
-      grant_visit_reward managed_catch resolve_fish void_managed_catch inventory_stock claim_reward settle_reward void_reward].freeze
+      grant_visit_reward managed_catch resolve_fish void_managed_catch inventory_stock claim_reward settle_reward void_reward quick_reward].freeze
     LIMITED = %w[record_catch managed_catch].freeze
 
     def self.settings(p)
@@ -103,6 +103,12 @@ module ::SoraeManager
       return if owner?(p,actor)
       raise Discourse::InvalidAccess if OWNER_ONLY.include?(op)
       perms = permissions(p,actor)
+      if op == "quick_reward"
+        raise Discourse::InvalidAccess unless perms.include?("full_read") && %w[managed_catch claim_reward].all? { |k| perms.include?(k) }
+        raise Discourse::InvalidAccess if (data["method"] != "later" || data["deliver"] == true) && !perms.include?("settle_reward")
+        raise Discourse::InvalidAccess if p.visits.where(id:data["visit_id"]).joins(:tournament_links).exists?
+        return
+      end
       raise Discourse::InvalidAccess unless STAFF_ACTIONS.include?(op) && perms.include?(op) && (perms.include?("full_read") || LIMITED.include?(op) || (perms.include?("operational_read") && STAFF_LEVELS["3"][:permissions].include?(op)))
       if perms.include?("operational_read") && !perms.include?("full_read")
         raise Discourse::InvalidAccess if data["customer_id"].present? || data["old_debt_amount"].to_i.positive?

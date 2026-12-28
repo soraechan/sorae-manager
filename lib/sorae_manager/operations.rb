@@ -24,7 +24,7 @@ module ::SoraeManager
       rename_pond archive_pond restore_pond batch_release release_unpaid batch_pay close_day customer_debt_pay customer_debt_adjust
       save_fish_type fish_document fish_settlement book_calendar grant_visit_reward
       save_modules order_modules save_layout save_overview_mode save_quick_visibility save_fish_catalog save_plan_group order_plan save_member remove_member inventory_type inventory_reconcile inventory_stock
-      managed_catch resolve_fish void_managed_catch save_reward_rule claim_reward settle_reward void_reward].freeze
+      managed_catch resolve_fish void_managed_catch save_reward_rule claim_reward settle_reward void_reward quick_reward delete_customer save_dashboard].freeze
 
     def initialize(profile, actor, payload)
       @p = profile
@@ -158,9 +158,40 @@ module ::SoraeManager
     def save_customer
       r = find_or_new(@p.customers)
       check!(r.persisted? || @p.customers.count < 10_000, "Tối đa 10.000 khách quen.")
+      if @data["active"] == false && r.persisted?
+        check_customer_removable!(r)
+      end
       r.update!(name: str("name", 120, required: true), phone: str("phone", 40), tier: str("tier", 60),
         note: str("note", 1000), active: bool("active"))
+      if @data["remove_avatar"] == true
+        r.update!(avatar_id: nil)
+      end
       { customer_id: r.id }
+    end
+
+    def check_customer_removable!(r)
+      check!(!@p.visits.where(customer_id:r.id,status:"open").exists? && !@p.bookings.where(customer_id:r.id,status:"reserved").exists? && BusinessReport.debt_totals(@p).fetch(r.id,0).zero?, "Khách còn nợ, đang câu hoặc có lịch đặt.")
+    end
+
+    def delete_customer
+      r = item(@p.customers,"customer_id")
+      check_customer_removable!(r)
+      history = [@p.visits,@p.bookings,@p.manual_debts,@p.fish_documents].any? { |scope| scope.where(customer_id:r.id).exists? }
+      if history
+        r.update!(active:false)
+      else
+        r.destroy!
+      end
+      { customer_id:r.id, archived:history }
+    end
+
+    def save_dashboard
+      keys = %w[operations finance fish alerts]
+      order = @data["order"]
+      hidden = @data["hidden"]
+      check!(order.is_a?(Array) && order.sort == keys.sort && hidden.is_a?(Array) && (hidden-keys).empty?, "Thiết lập tổng quan không hợp lệ.")
+      @p.update!(module_settings:@p.module_settings.merge("dashboard_order"=>order,"dashboard_hidden"=>hidden.uniq))
+      {order:order,hidden:hidden}
     end
 
     def local_time(key)
@@ -396,7 +427,7 @@ module ::SoraeManager
       grams = @data["grams"].blank? ? nil : int("grams", 1, 1_000_000)
       check!(grams.nil? || qty == 1, "Cân từng con hoặc báo số lượng không cân.")
       check!(v.catches.count < 2000, "Đã đạt giới hạn báo cá cho lượt này.")
-      r = v.catches.create!(quantity: qty, grams: grams, species: f ? f.name : str("species", 80), fish_type_id: f&.id, note: str("note", 500))
+      r = v.catches.create!(quantity: qty, grams: grams, species: f ? f.name : str("species", 80), fish_type_id: f&.id, occurred_at: managed_time, reported_seat: v.seat, reported_guest: v.guest_name, note: str("note", 500))
       { visit_id: v.id, catch_id: r.id, quantity: qty, grams: grams }
     end
 

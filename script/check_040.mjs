@@ -13,7 +13,7 @@ try{
  assert.equal(x.guestSuggestions[0].id,1);
  x.chooseGuest(x.guestSuggestions[0]);assert.equal(x.draft.guest_phone,"0900000001");
  assert.equal(x.endValue,"2026-12-25T03:45");x.toggleEnd();assert.equal(x.endValue,"2026-12-25T03:45");
- x.openForm("add_services");assert.equal(x.serviceProducts.length,2);x.adjustProduct(1,2);x.setGroup("2");x.adjustProduct(2,1);assert.equal(x.cartItems.length,2);assert.equal(x.cartTotal,"55.000đ");x.setGroup("1");assert.equal(x.serviceProducts[0].quantity,2);assert.equal(x.cartItems.length,2);
+ x.openForm("add_services");assert.equal(x.serviceProducts.length,2);x.adjustProduct(1,2);x.setGroup("2");x.adjustProduct(2,1);assert.equal(x.cartItems.length,2);assert.equal(x.cartTotal,"55,000đ");x.setGroup("1");assert.equal(x.serviceProducts[0].quantity,2);assert.equal(x.cartItems.length,2);
  assert.match(source,/case "edit_guest"/);assert.match(source,/fee_mode:"base"/);assert.match(source,/shared/);assert.match(source,/key="id"/);
  console.log("PASS 040: accent-insensitive customer lookup, phone autofill, 24h midnight rollover, actual catalog prices, multi-category cart, inactive item exclusion.");
 }finally{x.willDestroy();}

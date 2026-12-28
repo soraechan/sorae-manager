@@ -1,4 +1,4 @@
-export const money = (v) => Number(v || 0).toLocaleString("vi-VN") + "đ";
+export const money = (v) => Number(v || 0).toLocaleString("en-US", { maximumFractionDigits: 0 }) + "đ";
 export const localDate = (date = new Date()) => {
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Ho_Chi_Minh",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(date).map(p=>[p.type,p.value]));
   return parts.year+"-"+parts.month+"-"+parts.day;

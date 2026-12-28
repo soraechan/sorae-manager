@@ -74,6 +74,14 @@ module ::SoraeManager
       check!(day <= Presenter.new(@p).today, "Không chốt ngày tương lai.")
       check!(!@p.day_closes.exists?(business_day: day), "Ngày này đã chốt; báo cáo cũ được giữ nguyên.")
       snapshot = BusinessReport.new(@p).data(day, day)
+      if @data["opening_cash"].present? || @data["actual_cash"].present?
+        opening = int("opening_cash",0,200_000_000_000_000)
+        actual = int("actual_cash",0,200_000_000_000_000)
+        cash = snapshot[:cash][:methods].find { |m| m[:method]=="cash" }
+        expected = opening + cash[:net]
+        variance = actual-expected
+        snapshot[:cash_count] = {opening:opening,expected:expected,actual:actual,variance:variance,reason:str("cash_reason",500,required:variance!=0)}
+      end
       r = @p.day_closes.create!(business_day: day, actor_id: @actor.id, snapshot: snapshot)
       { day_close_id: r.id, day: day.iso8601, cash_received: snapshot[:cash][:received], cash_expense: snapshot[:cash][:cash_expense] }
     end

@@ -14,7 +14,7 @@ assert.equal(minutesLeft("2026-12-24T06:00:01Z",now),1);
 assert.equal(localDate(new Date("2026-12-23T17:00:00Z")),"2026-12-24");
 assert.equal(localDate(new Date("2026-12-23T16:59:59Z")),"2026-12-23");
 assert.deepEqual(activeCatalog(data).map(p=>p.id),[1]);
-assert.equal(money(425000),"425.000đ");
+assert.equal(money(425000),"425,000đ");
 const payload={visit_id:12,product_id:1,quantity:2};
 const req=makeRequest("add_service",payload,3,"key");
 assert.deepEqual(JSON.parse(req.payload),payload);

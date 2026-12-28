@@ -809,7 +809,7 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     nav=SoraeManager::ModulePolicy::NAV
     quick=SoraeManager::ModulePolicy::QUICK
     data=success(p,"save_layout",{group:"nav",order:nav.reverse,hidden:["services"]})
-    expect(data.dig("extension","release")).to eq("0.4.6")
+    expect(data.dig("extension","release")).to eq("0.4.7")
     expect(data.dig("extension","nav")).to eq(nav.reverse)
     expect(data.dig("extension","hidden_nav")).to eq(["services"])
     expect(data.dig("extension","enabled","services")).to eq(true)
@@ -842,4 +842,56 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     expect(SoraeManager::ModulePolicy.hidden_nav(p.reload)).to eq([])
     expect(SoraeManager::ModulePolicy.order(p,"nav",nav)).to eq(nav)
   end
+  it "v047 stores a per-user default pond and rejects an inaccessible pond" do
+    sign_in(owner)
+    p = activate(pond_for(owner,"default-047"))
+    foreign_pond = pond_for(other_owner,"foreign-047")
+    post "#{base}/default-pond.json", params: {pond_id:p.pond_id}
+    expect(response.status).to eq(200)
+    get "#{base}/list.json"
+    expect(response.parsed_body["default_pond_id"]).to eq(p.pond_id.to_s)
+    post "#{base}/default-pond.json", params: {pond_id:foreign_pond.id}
+    expect(response.status).to eq(404)
+  end
+
+  it "v047 records flip once and preserves the excess reward as payable" do
+    sign_in(owner)
+    p = activate(pond_for(owner,"quick-047"))
+    catalog(p)
+    %w[inventory flip].each { |m| success(p,"save_modules",{module:m,enabled:true}) }
+    success(p,"save_fish_type",{name:"Trắm đen",buy_price:0,wholesale_price:0,retail_price:0,buy_active:true})
+    f=p.fish_types.first
+    success(p,"inventory_type",{fish_type_id:f.id,unit:"head",low_stock:0})
+    success(p,"inventory_reconcile",{fish_type_id:f.id,lake:20,trang:0,reason:"Đầu kỳ"})
+    success(p,"save_reward_rule",{kind:"flip",fish_type_id:f.id,name:"Bú bình",amount:350000,priority:0,active:true})
+    success(p,"receive",{seat:1,plan_id:p.plans.first.id})
+    v=p.visits.first
+    success(p,"quick_reward",{visit_id:v.id,kind:"flip",fish_type_id:f.id,quantity:1,reward_rule_id:p.reward_rules.first.id,method:"offset",confirmed:true})
+    expect(v.catches.count).to eq(1)
+    expect(p.fish_movements.sum(:lake_delta)).to eq(20)
+    expect(v.reload.balance).to eq(0)
+    expect(p.reward_claims.first.balance).to eq(50000)
+    expect(p.expenses.sum("amount-credit_amount")).to eq(0)
+    command(p,"quick_reward",{visit_id:v.id,kind:"flip",fish_type_id:f.id,catch_id:v.catches.first.id,reward_rule_id:p.reward_rules.first.id,method:"later"})
+    expect(response.status).to eq(422)
+    expect(v.catches.count).to eq(1)
+    expect(p.reward_claims.count).to eq(1)
+  end
+
+  it "v047 preserves seat history after a return and a second visit" do
+    sign_in(owner)
+    p=activate(pond_for(owner,"history-047"))
+    catalog(p)
+    success(p,"receive",{seat:1,plan_id:p.plans.first.id})
+    first=p.visits.first
+    success(p,"release_unpaid",{visit_id:first.id,confirm_unpaid:true})
+    success(p,"receive",{seat:1,plan_id:p.plans.first.id})
+    get "#{base}/ponds/#{p.pond_id}/seats/1/history.json"
+    expect(response.status).to eq(200)
+    expect(response.parsed_body["visits"].map { |v| v["id"] }).to match_array(p.visits.pluck(:id))
+    sign_in(other_owner)
+    get "#{base}/ponds/#{p.pond_id}/seats/1/history.json"
+    expect(response.status).not_to eq(200)
+  end
+
 end

@@ -280,7 +280,7 @@ module ::SoraeManager
       check!(v.catches.count < 2000,"Đã đạt giới hạn báo cá.")
       at = managed_time
       note = str("note",500)
-      c = v.catches.create!(quantity: qty, grams: (qty==1 && grams && grams<=1_000_000 ? grams : nil),species: f.name,fish_type_id:f.id,note: note)
+      c = v.catches.create!(quantity: qty, grams: (qty==1 && grams && grams<=1_000_000 ? grams : nil),species: f.name,fish_type_id:f.id,occurred_at:at,reported_seat:v.seat,reported_guest:v.guest_name,note: note)
       snapshot = reward_snapshot(f.id,at,outcome=="flip" ? %w[flip ring] : %w[ring])
       r = movement!(f,"catch",at: at,units: units,weight: grams,lake: outcome=="keep" ? -units : 0,outcome: outcome,visit_id: v.id,catch_id: c.id,note: note,reward_snapshot: snapshot)
       { visit_id: v.id, catch_id: c.id, movement_id: r.id, outcome: outcome }
@@ -311,7 +311,7 @@ module ::SoraeManager
       check!(!@p.reward_claims.where(fish_movement_id: r.id,voided_at: nil).exists?, "Hủy khoản thưởng chưa trao trước khi hủy cá.")
       f = @p.fish_types.find(r.fish_type_id)
       reason = str("reason",250,required: true)
-      check!(f.inventory_ready?, "Cần đối soát tồn trước.")
+      check!(f.inventory_ready? || (r.lake_delta.zero? && r.trang_delta.zero? && r.outcome!="keep"), "Cần đối soát tồn trước.")
       movement!(f,"void_catch",at: Time.current,lake: r.outcome=="keep" ? r.units : 0,source_id: r.id,visit_id: r.visit_id,note: reason)
       @p.visits.find(r.visit_id).catches.find(r.catch_id).update!(voided_at: Time.current)
       r.update!(outcome: "void")
@@ -342,8 +342,10 @@ module ::SoraeManager
       check!(kind=="ring" || (!cap && !unique),"Giới hạn và mã dùng cho khuyên.")
       check!(r.persisted? || @p.reward_rules.count < 500,"Tối đa 500 quy tắc.")
       before = r.persisted? ? r.attributes : nil
+      price_unit = str("price_unit",8) || "head"
+      check!(%w[head kg].include?(price_unit) && (kind=="flip" || price_unit=="head"),"Đơn vị giá không hợp lệ.")
       r.update!(kind: kind, name: str("name",120,required: true),fish_type_id: fish, amount: amount, gift_name: gift, active: bool("active"),
-        schedule: { "starts_at"=>from&.iso8601,"ends_at"=>to&.iso8601,"weekdays"=>weekday,"start_clock"=>start_clock,"end_clock"=>end_clock,"stock_day"=>@data["stock_day"]==true },
+        schedule: { "starts_at"=>from&.iso8601,"ends_at"=>to&.iso8601,"weekdays"=>weekday,"start_clock"=>start_clock,"end_clock"=>end_clock,"stock_day"=>@data["stock_day"]==true,"price_unit"=>price_unit },
         priority: int("priority",0,10000),limit_count: cap,unique_code: unique)
       { reward_rule_id: r.id,before: before,after: r.attributes }
     end
@@ -362,7 +364,63 @@ module ::SoraeManager
     def reward_snapshot(fish, at, kinds)
       candidates = @p.reward_rules.where(kind: kinds.select { |k| ModulePolicy.on?(@p,k) },active: true).order(priority: :desc,id: :desc)
         .select { |r| applicable_rule?(r,fish,at) }
-      (candidates.select { |r| r.kind=="ring" } + candidates.select { |r| r.kind=="flip" }.first(1)).map { |r| r.attributes.slice("id","kind","name","fish_type_id","amount","gift_name","limit_count","unique_code","schedule","priority") }
+      (candidates.select { |r| r.kind=="ring" } + candidates.select { |r| r.kind=="flip" }).map { |r| r.attributes.slice("id","kind","name","fish_type_id","amount","gift_name","limit_count","unique_code","schedule","priority") }
+    end
+
+    def quick_reward
+      v = open_visit
+      check!(!v.tournament_links.where(released_at:nil).exists?, "Lượt đã liên kết giải: không ghi trùng báo cá.")
+      kind = str("kind",12,required:true)
+      check!(%w[flip ring].include?(kind) && ModulePolicy.on?(@p,kind) && ModulePolicy.on?(@p,"catch"),"Chức năng chưa bật.")
+      f = item(@p.fish_types.where(catalog_active:true),"fish_type_id")
+      at = managed_time
+      existing = optional_id("catch_id")
+      c = existing && v.catches.where(voided_at:nil).find(existing)
+      check!(!c || c.fish_type_id==f.id || (c.fish_type_id.nil? && c.species.to_s.casecmp?(f.name)), "Cá đã báo không khớp loại.")
+      qty = c ? c.quantity : int("quantity",1,1000)
+      grams = @data["grams"].blank? ? c&.grams : int("grams",1,1_000_000)
+      check!(grams.nil? || qty==1,"Chỉ cân từng con.")
+      r = c && @p.fish_movements.find_by(catch_id:c.id)
+      check!(!r || !%w[void buy_trang buy_lake keep].include?(r.outcome) || kind=="ring","Cá đã rời hồ; không thể lật vợt.")
+      check!(!r || r.outcome!="void","Cá đã hủy.")
+      if !c
+        check!(v.catches.count<2000,"Đã đạt giới hạn báo cá.")
+        c=v.catches.create!(quantity:qty,grams:grams,species:f.name,fish_type_id:f.id,occurred_at:at,reported_seat:v.seat,reported_guest:v.guest_name,note:str("note",500))
+      end
+      snapshots = reward_snapshot(f.id,kind=="ring" ? (r&.occurred_at || c.occurred_at || c.created_at) : at,[kind])
+      if r
+        # Preserve historic ring prices; flip is evaluated at release time.
+        snapshots = r.reward_snapshot.select { |x| x["kind"]==kind } if kind=="ring" && r.reward_snapshot.any? { |x| x["kind"]==kind }
+        updates = {outcome:kind=="flip" ? "flip" : r.outcome,reward_snapshot:r.reward_snapshot.reject { |x| x["kind"]==kind }+snapshots}
+        if kind=="flip" && grams
+          updates[:weight_grams]=grams
+          updates[:units]=grams if r.unit=="gram"
+          c.update!(grams:grams)
+        end
+        r.update!(updates)
+      else
+        unit=f.tracking_unit || "gram"
+        r=@p.fish_movements.create!(fish_type_id:f.id,kind:"catch",unit:unit,actor_id:@actor.id,occurred_at:c.occurred_at || c.created_at,units:unit=="head" ? qty : grams,weight_grams:grams,lake_delta:0,trang_delta:0,visit_id:v.id,catch_id:c.id,outcome:kind=="flip" ? "flip" : (f.inventory_ready? ? "pending" : "reported"),reward_snapshot:snapshots)
+      end
+      rule = item(@p.reward_rules,"reward_rule_id")
+      check!(rule.kind==kind,"Chọn đúng loại thưởng.")
+      original = @data
+      @data = original.merge("movement_id"=>r.id,"quantity"=>kind=="flip" ? qty : original["reward_quantity"].presence || 1)
+      result = claim_reward
+      claim = @p.reward_claims.find(result[:reward_claim_id])
+      method = original["method"]
+      check!(%w[later cash transfer offset].include?(method),"Chọn hình thức trao.")
+      if (method!="later" && claim.amount>0) || original["deliver"]==true
+        ModulePolicy.check_staff!(@p,@actor,"settle_reward",original)
+        amount=method=="later" ? 0 : method=="offset" ? [[v.balance,0].max,claim.balance].min : claim.balance
+        if amount>0 || original["deliver"]==true
+          @data={"claim_id"=>claim.id,"amount"=>amount,"method"=>method=="later" ? "cash" : method,"deliver"=>original["deliver"]==true,"confirmed"=>original["confirmed"]==true}
+          result.merge!(settle_reward)
+        end
+      end
+      result.merge(catch_id:c.id,movement_id:r.id,remaining:claim.reload.balance)
+    ensure
+      @data=original if original
     end
 
     def claim_reward
@@ -376,14 +434,26 @@ module ::SoraeManager
         check!(!@p.reward_claims.where(fish_movement_id: r.id,kind: "flip",voided_at: nil).exists?, "Cá đã tính lật vợt.")
       end
       scope = @p.reward_claims.where(reward_rule_id: rule.id,voided_at: nil)
-      qty = rule.kind=="flip" ? (r.unit=="head" ? r.units : 1) : (@data["quantity"].blank? ? 1 : int("quantity",1,1000))
+      qty = rule.kind=="flip" ? @p.visits.find(r.visit_id).catches.find(r.catch_id).quantity : (@data["quantity"].blank? ? 1 : int("quantity",1,1000))
       cap = snapshot["limit_count"]
       check!(!cap || scope.sum(:quantity)+qty <= cap,"Đã hết khuyên/quà theo giới hạn.")
       code = str("code",100,required: snapshot["unique_code"])&.downcase
       check!(!code || rule.kind=="ring","Mã riêng chỉ dùng cho khuyên.")
       check!(!code || !@p.reward_claims.where(code: code,voided_at: nil).exists?, "Mã khuyên đã được sử dụng.")
       check!(!code || qty==1,"Mỗi mã khuyên chỉ tương ứng một phần; nhập riêng từng mã.")
-      amount = snapshot["amount"]*qty
+      amount = if snapshot.dig("schedule","price_unit")=="kg" && rule.kind=="flip"
+        check!(r.weight_grams.to_i>0,"Bảng giá theo kg cần trọng lượng.")
+        (snapshot["amount"]*r.weight_grams+500)/1000
+      else
+        snapshot["amount"]*qty
+      end
+      if @data["override_price"].present?
+        check!(ModulePolicy.owner?(@p,@actor),"Chỉ chủ hồ được đổi giá.")
+        adjusted=int("override_price",0,MAX_DOC)
+        reason=str("price_reason",250,required:true)
+        snapshot=snapshot.merge("override_total"=>adjusted,"price_reason"=>reason)
+        amount=adjusted
+      end
       check!(amount <= MAX_DOC,"Tổng thưởng vượt giới hạn.")
       claim = @p.reward_claims.create!(reward_rule_id: rule.id,fish_movement_id: r.id,visit_id: v.id,actor_id: @actor.id,
         kind: rule.kind,name: snapshot["name"],quantity: qty,amount: amount,gift_name: snapshot["gift_name"],code: code,proof: str("proof",500),rule_snapshot: snapshot)

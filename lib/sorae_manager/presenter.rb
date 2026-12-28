@@ -49,7 +49,7 @@ module ::SoraeManager
         fish_count: catches.reject(&:voided_at).sum(&:quantity) + live_fish,
         live_fish_count: live_fish,
         lines: line_rows ? lines.map { |l| l.slice(:id, :kind, :name, :category_name, :unit, :unit_price, :quantity, :minutes, :voided_at, :void_reason) } : [],
-        catches: line_rows ? catches.map { |r| r.slice(:id, :quantity, :grams, :species, :note, :voided_at) } : [],
+        catches: line_rows ? catches.map { |r| r.slice(:id, :quantity, :grams, :species, :fish_type_id, :note, :voided_at, :occurred_at, :reported_seat, :reported_guest) } : [],
       }
     end
 
@@ -152,7 +152,7 @@ module ::SoraeManager
         plans: plan_rows,
         plan_groups: Array(@p.module_settings["plan_groups"]),
         customers: @p.customers.order(:name, :id).map do |r|
-          r.slice(:id, :name, :phone, :tier, :note, :active).merge(
+          r.slice(:id, :name, :phone, :tier, :note, :active, :avatar_id).merge(
             debt: customer_debt.fetch(r.id,0), visits: counts.fetch(r.id, 0), spent: stats.fetch(r.id, 0), last_visit: dates[r.id]&.iso8601)
         end,
         visits: visits,

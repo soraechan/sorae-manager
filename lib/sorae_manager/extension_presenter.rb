@@ -24,7 +24,7 @@ module ::SoraeManager
       end
       # Legacy / simple reports are separate from movement-backed catches.
       # Exclude every linked catch ID, including voids, to prevent double counting.
-      legacy = Catch.where(visit_id: @p.visits.where.not(status:"cancelled").select(:id), voided_at:nil,created_at:first.in_time_zone(zone)...(last+1).in_time_zone(zone))
+      legacy = Catch.where(visit_id: @p.visits.where.not(status:"cancelled").select(:id), voided_at:nil).where("COALESCE(occurred_at,created_at) >= ? AND COALESCE(occurred_at,created_at) < ?",first.in_time_zone(zone),(last+1).in_time_zone(zone))
         .where.not(id: @p.fish_movements.where.not(catch_id:nil).select(:catch_id))
       catalog = @p.fish_types.index_by(&:id)
       by_name = catalog.values.index_by { |f| f.name.downcase.strip }
@@ -75,6 +75,16 @@ module ::SoraeManager
       end
     end
 
+    def daily_log(day)
+      range = Presenter.new(@p).range(day)
+      scope = Catch.where(visit_id:@p.visits.where.not(status:"cancelled").select(:id),voided_at:nil)
+        .joins("LEFT JOIN sorae_manager_fish_movements sm047_move ON sm047_move.catch_id=sorae_manager_catches.id AND sm047_move.kind='catch'")
+        .where("COALESCE(sm047_move.occurred_at,sorae_manager_catches.occurred_at,sorae_manager_catches.created_at) >= ? AND COALESCE(sm047_move.occurred_at,sorae_manager_catches.occurred_at,sorae_manager_catches.created_at) < ?",range.begin,range.end)
+      rows = scope.order(Arel.sql("COALESCE(sm047_move.occurred_at,sorae_manager_catches.occurred_at,sorae_manager_catches.created_at) DESC"),id: :desc).limit(100).includes(:visit).to_a
+      movements = @p.fish_movements.where(catch_id:rows.map(&:id)).index_by(&:catch_id)
+      {total:scope.count, rows:rows.map { |c| m=movements[c.id]; {id:c.id,visit_id:c.visit_id,seat:c.reported_seat || c.visit.seat,guest:c.reported_guest || c.visit.guest_name,species:c.species,quantity:c.quantity,grams:m&.weight_grams || c.grams,outcome:m&.outcome,at:m&.occurred_at || c.occurred_at || c.created_at} }}
+    end
+
     def data(actor)
       enabled = ModulePolicy.settings(@p)
       owner = ModulePolicy.owner?(@p,actor)
@@ -87,7 +97,7 @@ module ::SoraeManager
       claim_visits = @p.visits.where(id: (open_claims+claims).map(&:visit_id)).index_by(&:id)
       due_by_visit = claim_visits.transform_values { |v| v.balance }
       today = Presenter.new(@p).today
-      { release: "0.4.6", owner: owner, permissions: owner ? [] : ModulePolicy.permissions(@p,actor), enabled: enabled,
+      { release: "0.4.7", owner: owner, permissions: owner ? [] : ModulePolicy.permissions(@p,actor), enabled: enabled,
         nav: ModulePolicy.order(@p,"nav",ModulePolicy::NAV),quick: ModulePolicy.order(@p,"quick",ModulePolicy::QUICK),
         hidden_nav: ModulePolicy.hidden_nav(@p), overview_mode: ModulePolicy.overview_mode(@p),
         hidden_quick: ModulePolicy.hidden_quick(@p),
@@ -100,7 +110,11 @@ module ::SoraeManager
         claims: (open_claims+claims).uniq(&:id).map { |r| r.attributes.merge("balance"=>r.balance,"visit_due"=>due_by_visit.fetch(r.visit_id,0)) },
         reward_payable: @p.reward_claims.where(voided_at: nil).sum(Arel.sql("amount-paid-credit")),
         gift_pending: @p.reward_claims.where(voided_at: nil,gift_delivered_at: nil).where.not(gift_name: nil).count,
-        today: period_summary(today,today) }
+        dashboard_order: ModulePolicy.order(@p,"dashboard_order",%w[operations finance fish alerts]),
+        dashboard_hidden:Array(@p.module_settings["dashboard_hidden"]),
+        dashboard_finance: FinanceReport.new(@p,period:Presenter.new(@p).range(today)).totals,
+        today_visits:@p.visits.where.not(status:"cancelled").where(started_at:Presenter.new(@p).range(today)).count,
+        daily_log:daily_log(today),today: period_summary(today,today) }
     end
 
     # Deliberately independent allowlisted projection. Never build and redact
@@ -115,7 +129,7 @@ module ::SoraeManager
         now: Time.current.iso8601, staff_limited: true,
         visits: visits.map { |v| cash ? Presenter.new(@p).visit_row(v).slice(:id,:seat,:started_at,:ends_at,:balance,:subtotal,:paid_amount,:award_credit,:deposit_credit,:fish_credit,:debt_waiver,:discount,:status,:fish_count) : v.slice(:id,:seat,:started_at,:ends_at) },
         operational_staff: operational, cash_staff: cash,
-        bookings: [], extension: { release: "0.4.6", owner: false,permissions: perms,enabled: ModulePolicy.settings(@p),
+        bookings: [], extension: { release: "0.4.7", owner: false,permissions: perms,enabled: ModulePolicy.settings(@p),
           hidden_nav: ModulePolicy.hidden_nav(@p), overview_mode: ModulePolicy.overview_mode(@p),
         hidden_quick: ModulePolicy.hidden_quick(@p), quick:ModulePolicy.order(@p,"quick",ModulePolicy::QUICK),
           types: @p.fish_types.where(catalog_active:true).order(:name).map { |f| f.slice(:id,:name,:tracking_unit,:inventory_ready,:catalog_active,:catalog_group) } } }

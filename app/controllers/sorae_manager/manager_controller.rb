@@ -2,6 +2,7 @@
 
 require "csv"
 require "securerandom"
+require "base64"
 require_relative "../../../lib/sorae_manager/operations"
 require_relative "../../../lib/sorae_manager/presenter"
 require_relative "../../../lib/sorae_manager/finance_report"
@@ -13,7 +14,7 @@ module ::SoraeManager
     requires_login
     before_action :privacy
     before_action :authorize!
-    before_action :load_pond, only: [:show, :activate, :command, :report, :finance, :customer_history, :business, :delete_empty_pond, :billing, :billing_detail, :visit_history, :inventory]
+    before_action :load_pond, only: [:show, :activate, :command, :report, :finance, :customer_history, :business, :delete_empty_pond, :billing, :billing_detail, :visit_history, :inventory, :seat_history, :private_image, :fish_history]
 
     rescue_from RuleError do |e|
       render json: { errors: [e.message] }, status: e.is_a?(Conflict) ? :conflict : :unprocessable_entity
@@ -27,7 +28,7 @@ module ::SoraeManager
 
     def index
       return render("default/empty") unless request.format.json? || request.xhr?
-      render json: { ponds: pond_rows, user_id: current_user.id }
+      render json: { ponds: pond_rows, user_id: current_user.id, default_pond_id: user_default_pond }
     end
 
     def show
@@ -92,13 +93,18 @@ module ::SoraeManager
       key = params[:request_key].to_s
       raise RuleError, "Mã yêu cầu không hợp lệ." unless /\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/i.match?(key)
       raw = params[:payload]
-      raise RuleError, "Dữ liệu không hợp lệ." unless raw.is_a?(String) && raw.bytesize <= 12_000
+      raise RuleError, "Dữ liệu không hợp lệ." unless raw.is_a?(String) && raw.bytesize <= 700_000
       begin
         payload = JSON.parse(raw)
       rescue JSON::ParserError
         raise RuleError, "Dữ liệu JSON không hợp lệ."
       end
       raise RuleError, "Dữ liệu không hợp lệ." unless payload.is_a?(Hash)
+      images = payload.delete("private_images") || []
+      raise RuleError, "Ảnh đính kèm không hợp lệ." unless images.is_a?(Array) && images.length <= 3
+      raise RuleError, "Thao tác không hỗ trợ ảnh." if images.any? && !%w[receive pay checkout batch_pay release release_unpaid batch_release book_calendar cancel_booking add_service add_services extend void_line add_income add_expense void_income void_expense customer_debt_pay customer_debt_adjust fish_document fish_settlement inventory_stock grant_visit_reward claim_reward settle_reward quick_reward close_day save_customer].include?(operation)
+      raise RuleError, "Chỉ một ảnh đại diện." if operation=="save_customer" && images.length>1
+      raise RuleError, "Dữ liệu quá lớn." if payload.to_json.bytesize>12_000
       revision = params[:revision].to_s
       raise RuleError, "Phiên bản dữ liệu không hợp lệ." unless /\A\d{1,15}\z/.match?(revision)
       fingerprint = Digest::SHA256.hexdigest([operation, raw, revision].join("\0"))
@@ -106,16 +112,76 @@ module ::SoraeManager
       p.with_lock do
         authorize_pond!
         ModulePolicy.check_staff!(p,current_user,operation,payload)
+        raise Discourse::InvalidAccess if images.any? && !ModulePolicy.full_read?(p,current_user)
         previous = p.events.find_by(request_key: key)
         if previous
           raise Conflict, "Mã yêu cầu đã được dùng cho thao tác khác." unless previous.fingerprint == fingerprint && previous.actor_id == current_user.id
         else
           raise Conflict, "Dữ liệu đã thay đổi trên thiết bị khác. Tải lại rồi kiểm tra." unless p.revision == revision.to_i
           result = Operations.new(p, current_user, payload).execute!(operation)
+          if images.any?
+            ids = images.map do |encoded|
+              raise RuleError, "Ảnh JPEG không hợp lệ." unless encoded.is_a?(String) && encoded.bytesize <= 220_000
+              begin
+                bytes = Base64.strict_decode64(encoded)
+              rescue ArgumentError
+                raise RuleError, "Ảnh không hợp lệ."
+              end
+              raise RuleError, "Ảnh JPEG quá lớn hoặc không hợp lệ." unless bytes.bytesize.between?(4,165_000) && bytes.start_with?("\xFF\xD8\xFF".b) && bytes.end_with?("\xFF\xD9".b)
+              PrivateImage.create!(profile_id:p.id,actor_id:current_user.id,content:bytes).id
+            end
+            result[:image_ids] = ids
+            p.customers.find(result[:customer_id]).update!(avatar_id:ids.first) if operation=="save_customer"
+          end
           p.events.create!(actor_id: current_user.id, request_key: key, operation: operation, fingerprint: fingerprint, details: result)
           p.update!(revision: p.revision + 1)
         end
         render json: state_for(p)
+      end
+    end
+
+    def set_default_pond
+      id = params[:pond_id].presence
+      accessible_ponds.find(id) if id
+      raise RuleError, "Hồ đã lưu trữ." if id && Profile.where(pond_id:id).where.not(archived_at:nil).exists?
+      current_user.custom_fields["sorae_manager_default_pond"] = id.to_s
+      current_user.save_custom_fields
+      render json: {default_pond_id:user_default_pond}
+    end
+
+    def private_image
+      p = Profile.find_by!(pond_id:@pond.id)
+      p.with_lock do
+        authorize_pond!
+        raise Discourse::InvalidAccess unless ModulePolicy.full_read?(p,current_user)
+        r = PrivateImage.where(profile_id:p.id).find(params[:image_id])
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+        send_data r.content, type:"image/jpeg", disposition:"inline"
+      end
+    end
+
+    def seat_history
+      p = Profile.find_by!(pond_id:@pond.id)
+      n = params[:seat].to_i
+      raise RuleError, "Ô không hợp lệ." unless n.between?(1,p.seat_count)
+      p.with_lock do
+        authorize_pond!
+        raise Discourse::InvalidAccess unless ModulePolicy.full_read?(p,current_user)
+        moved = p.events.where(operation:"move").where("details @> ?::jsonb OR details @> ?::jsonb", {from:n}.to_json,{to:n}.to_json)
+          .select(Arel.sql("(details->>'visit_id')::bigint"))
+        scope = p.visits.where(seat:n).or(p.visits.where(initial_seat:n)).or(p.visits.where(id:moved))
+        begin
+          first=Date.iso8601(params[:from]) if params[:from].present?
+          last=Date.iso8601(params[:to]) if params[:to].present?
+          raise ArgumentError if first && last && first>last
+          scope=scope.where("started_at >= ?",Presenter.new(p).range(first).begin) if first
+          scope=scope.where("started_at < ?",Presenter.new(p).range(last).end) if last
+        rescue ArgumentError,TypeError
+          raise RuleError, "Khoảng ngày không hợp lệ."
+        end
+        page = params[:page].to_i.clamp(1,100_000)
+        render json: {visits:scope.order(started_at: :desc,id: :desc).offset((page-1)*20).limit(20).map { |v| Presenter.new(p).visit_row(v,line_rows:false) },total:scope.count,page:page}
       end
     end
 
@@ -232,6 +298,34 @@ module ::SoraeManager
       end
     end
 
+    def fish_history
+      p=Profile.find_by!(pond_id:@pond.id)
+      begin
+        first=Date.iso8601(params[:from].presence || Presenter.new(p).today.iso8601)
+        last=Date.iso8601(params[:to].presence || first.iso8601)
+        raise ArgumentError unless (last-first).between?(0,365)
+      rescue ArgumentError,TypeError
+        raise RuleError, "Khoảng ngày không hợp lệ (tối đa 366 ngày)."
+      end
+      kind=params[:kind].to_s
+      status=params[:status].to_s
+      q=params[:q].to_s.strip
+      raise RuleError,"Bộ lọc không hợp lệ." unless ["","buy","sell","stock"].include?(kind) && ["","due","paid"].include?(status) && q.length<=120
+      p.with_lock do
+        authorize_pond!
+        raise Discourse::InvalidAccess unless ModulePolicy.full_read?(p,current_user)
+        scope=p.fish_documents.where("COALESCE(occurred_at,created_at)>=? AND COALESCE(occurred_at,created_at)<?",Presenter.new(p).range(first).begin,Presenter.new(p).range(last).end)
+        scope=scope.where(kind:kind) if kind.present?
+        scope=scope.where("total-cash_settled-offset_amount-invoice_amount #{status=="due" ? ">" : "="} 0") if status.present?
+        if q.present?
+          like="%#{ActiveRecord::Base.sanitize_sql_like(q)}%"
+          scope=scope.where("party ILIKE ? OR items::text ILIKE ? OR id::text ILIKE ?",like,like,like)
+        end
+        page=params[:page].to_i.clamp(1,100_000)
+        render json:{page:page,total:scope.count,documents:scope.order(Arel.sql("COALESCE(occurred_at,created_at) DESC"),id: :desc).offset((page-1)*50).limit(50).map { |r| BusinessReport.fish_row(r,settlements:true) }}
+      end
+    end
+
     def business
       p = Profile.find_by!(pond_id: @pond.id)
       first_raw = params[:from].presence || Presenter.new(p).today.iso8601
@@ -260,7 +354,7 @@ module ::SoraeManager
           raise RuleError, "Hồ có lịch sử giải; dùng lưu trữ." if @pond.tournaments.exists?
           raise RuleError, "Hồ vừa được kích hoạt; tải lại trước khi xóa." if !p && Profile.exists?(pond_id: @pond.id)
           if p
-            scopes = [p.visits,p.bookings,p.customers,p.categories,p.products,p.plans,p.events,p.program_finances,p.expenses,p.incomes,p.fish_types,p.fish_documents,p.manual_debts,p.day_closes,p.members,p.fish_movements,p.reward_rules,p.reward_claims]
+            scopes = [p.visits,p.bookings,p.customers,p.categories,p.products,p.plans,p.events,p.program_finances,p.expenses,p.incomes,p.fish_types,p.fish_documents,p.manual_debts,p.day_closes,p.members,p.fish_movements,p.reward_rules,p.reward_claims,PrivateImage.where(profile_id:p.id)]
             raise RuleError, "Hồ có dữ liệu; dùng lưu trữ để bảo toàn lịch sử." if scopes.any?(&:exists?)
             p.destroy!
           end
@@ -283,6 +377,11 @@ module ::SoraeManager
     end
 
     private
+
+    def user_default_pond
+      id = current_user.custom_fields["sorae_manager_default_pond"].presence
+      id && accessible_ponds.exists?(id:id) && !Profile.where(pond_id:id).where.not(archived_at:nil).exists? ? id.to_s : nil
+    end
 
     def safe_csv_cell(value)
       return value unless value.is_a?(String)

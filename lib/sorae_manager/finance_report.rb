@@ -62,7 +62,26 @@ module ::SoraeManager
       credits = expense.sum(:credit_amount)
       cash_expense = expense_value - credits
       award_value = expense.where(category: %w[award rung gift]).sum(:amount)
-      {
+      period_lines = filtered(Line.where(visit_id:v.select(:id),voided_at:nil),:created_at)
+      breakdown = %w[cash transfer other].map do |method|
+        received = payments.where(payment_method:method).sum(:amount) + income.where(payment_method:method).sum(:amount)
+        spent = expense.where(payment_method:method).sum(Arel.sql("amount-credit_amount"))
+        {method:method,received:received,spent:spent,net:received-spent}
+      end
+      docs = @p.fish_documents
+      claims = @p.reward_claims.where(voided_at:nil)
+      if @t
+        docs = docs.where(tournament_id:@t.id)
+        claims = claims.where(visit_id:v.select(:id))
+      end
+      { methods:breakdown, period_billed:period_lines.sum("unit_price * quantity"),
+        active_due:v.where(status:"open").sum(Arel.sql("COALESCE((SELECT SUM(unit_price * quantity) FROM sorae_manager_lines WHERE visit_id=sorae_manager_visits.id AND voided_at IS NULL),0)-discount-paid_amount-award_credit-deposit_credit-fish_credit-debt_waiver")),
+        closed_due:v.where(status:"released").sum(Arel.sql(BusinessReport.balance_sql)),
+        manual_due:@t ? nil : @p.manual_debts.sum(Arel.sql("amount-paid-waived")),
+        fish_receivable:docs.where(kind:"sell").sum(Arel.sql("total-cash_settled-offset_amount-invoice_amount")),
+        fish_payable:docs.where(kind:%w[buy stock]).sum(Arel.sql("total-cash_settled-offset_amount-invoice_amount")),
+        reward_payable:claims.sum(Arel.sql("amount-paid-credit")),
+        deposits_held:@t ? @p.bookings.where(status:"reserved",tournament_id:@t.id).sum(:deposit_amount) : @p.bookings.where(status:"reserved").sum(:deposit_amount),
         unlinked_fish: (@t && @t.live? && TournamentBridge.supported? ? @t.weighings.valid_records.where(manager_visit_id: nil).count : 0),
         visits: v.count, occupied: v.where(status: "open").count,
         fishing: line_total.fetch("fishing",0), event_fee: line_total.fetch("event_fee",0), service: line_total.fetch("service",0), fish_sale: line_total.fetch("fish_sale",0), other_credits: other_credits,
@@ -102,7 +121,7 @@ module ::SoraeManager
         ["Giá trị hóa đơn toàn kỳ hiện tại",sum[:billed]],["Giảm giá",sum[:discount]],["Tiền đã thu từ lượt trong kỳ",sum[:payment_received]],
         ["Thu khác trong kỳ",sum[:other_income]],["Thực thu trong kỳ",sum[:received]],
         ["Tổng chi đã ghi trong kỳ",sum[:expense_value]],["Cấn trừ giải thưởng trong kỳ (không phải thu/chi tiền)",sum[:credit_offset]],
-        ["Thực chi trong kỳ",sum[:cash_expense]],["Dòng tiền thu trừ chi trong kỳ",sum[:cash_net]],["Còn phải thu hiện tại",sum[:receivable]],[],
+        ["Thực chi trong kỳ",sum[:cash_expense]],["Dòng tiền thu trừ chi trong kỳ",sum[:cash_net]],["Còn phải thu hiện tại",sum[:receivable]],["Hóa đơn phát sinh trong kỳ",sum[:period_billed]],*sum[:methods].map { |m| ["Phương thức #{m[:method]}",m[:received],m[:spent],m[:net]] },[],
         ["Loại", "ID", "Mã lượt", "Tên", "Giờ VN", "Hình thức", "Thực thu", "Thực chi", "Cấn trừ", "Giá trị", "Mã đối soát", "Trạng thái", "Ghi chú"]]
       payments.find_each do |r|
         rows << ["Thu lượt",r.id,r.visit_id,nil,r.paid_at.in_time_zone(Presenter::ZONE).strftime("%Y-%m-%d %H:%M"),r.payment_method,r.amount,0,0,r.amount,nil,"recorded",r.note]
