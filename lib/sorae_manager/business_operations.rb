@@ -215,6 +215,7 @@ module ::SoraeManager
       doc = @p.fish_documents.create!(kind: kind,mode: mode,visit: v,customer_id: v&.customer_id,tournament_id: v&.tournament_links&.order(:id)&.last&.tournament_id,actor_id: @actor.id,
         items: items,extra: extra,original_total: original,total: total,cost: items.sum { |r| r["cost"] },
         party: v ? "Ô #{v.seat} · #{v.guest_name}"[0,120] : str("party",120),reason: reason,note: str("note",1000),attachment_ref: str("attachment_ref",500))
+      sync_inventory_document!(doc)
       if settle == "offset"
         amt = [doc.balance,v.balance].min
         fish_settle!(doc,amt,"offset") if amt.positive?

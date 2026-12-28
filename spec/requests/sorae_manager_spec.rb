@@ -613,4 +613,91 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     expect(response.status).to eq(404)
   end
 
+  it "keeps old features on, new ones off and protects shared pond data" do
+    sign_in(owner)
+    pond = pond_for(owner,"optional-v044")
+    p = activate(pond)
+    state = response.parsed_body
+    expect(state["extension"]["enabled"]).to include("inventory"=>false,"flip"=>false,"ring"=>false,"services"=>true)
+    success(p,"save_member",{username: viewer.username,permissions: ["record_catch"]})
+    sign_in(viewer)
+    get "#{base}/ponds/#{pond.id}.json"
+    expect(response.status).to eq(200)
+    expect(response.parsed_body["staff_limited"]).to eq(true)
+    expect(response.parsed_body.keys & %w[customers summary debts products fish_documents day_closes]).to be_empty
+    get "#{base}/ponds/#{pond.id}/billing.json"
+    expect(response.status).to eq(403)
+    get "#{base}/ponds/#{pond.id}/report.json"
+    expect(response.status).to eq(403)
+    command(p,"save_modules",{module: "inventory",enabled: true})
+    expect(response.status).to eq(403)
+    sign_in(owner)
+    success(p,"remove_member",{member_id: p.members.first.id})
+    sign_in(viewer)
+    get "#{base}/ponds/#{pond.id}.json"
+    expect(response.status).to eq(403)
+  end
+
+  it "snapshots flip rates and offsets only real outstanding debt without new cash income" do
+    sign_in(owner)
+    p = activate(pond_for(owner,"flip-v044"))
+    catalog(p)
+    success(p,"save_modules",{module: "inventory",enabled: true})
+    success(p,"save_modules",{module: "flip",enabled: true})
+    success(p,"save_fish_type",{name: "Trắm đen bú bình",buy_price: 0,wholesale_price: 0,retail_price: 0,buy_active: true})
+    f = p.fish_types.first
+    success(p,"inventory_type",{fish_type_id: f.id,unit: "head",low_stock: 2})
+    success(p,"inventory_reconcile",{fish_type_id: f.id,lake: 20,trang: 0,reason: "Tồn đầu kỳ"})
+    success(p,"save_reward_rule",{kind: "flip",fish_type_id: f.id,name: "Bú bình",amount: 350000,priority: 0,active: true})
+    rule = p.reward_rules.first
+    success(p,"receive",{seat: 1,plan_id: p.plans.first.id})
+    v = p.visits.first
+    success(p,"managed_catch",{visit_id: v.id,fish_type_id: f.id,quantity: 1,outcome: "flip"})
+    r = p.fish_movements.find_by!(kind: "catch")
+    success(p,"save_reward_rule",{id: rule.id,kind: "flip",fish_type_id: f.id,name: "Giá mới",amount: 500000,priority: 0,active: true})
+    success(p,"claim_reward",{movement_id: r.id,reward_rule_id: rule.id})
+    reward = p.reward_claims.first
+    expect(reward.amount).to eq(350000)
+    expect(p.expenses.count).to eq(0)
+    success(p,"settle_reward",{claim_id: reward.id,amount: 300000,method: "offset",confirmed: true})
+    expect(v.reload.balance).to eq(0)
+    expect(reward.reload.balance).to eq(50000)
+    expect(p.expenses.first.cash_amount).to eq(0)
+    success(p,"settle_reward",{claim_id: reward.id,amount: 50000,method: "cash",confirmed: true})
+    expect(reward.reload.balance).to eq(0)
+    expect(p.expenses.sum("amount - credit_amount")).to eq(50000)
+    expect(v.reload.paid_amount).to eq(0)
+    expect(p.fish_movements.where(fish_type_id: f.id).sum(:lake_delta)).to eq(20)
+    command(p,"void_expense",{expense_id: p.expenses.first.id,reason: "Test bypass"})
+    expect(response.status).to eq(422)
+  end
+
+  it "records bồi dates, keeps unknown kg pending, and refuses duplicate ring codes" do
+    sign_in(owner)
+    p = activate(pond_for(owner,"ring-v044"))
+    catalog(p)
+    %w[inventory ring].each { |m| success(p,"save_modules",{module: m,enabled: true}) }
+    success(p,"save_fish_type",{name: "Cá chép",buy_price: 0,wholesale_price: 0,retail_price: 0,buy_active: true})
+    f = p.fish_types.first
+    success(p,"inventory_type",{fish_type_id: f.id,unit: "gram",low_stock: 0})
+    success(p,"inventory_reconcile",{fish_type_id: f.id,lake: 100000,trang: 0,reason: "Đầu kỳ"})
+    success(p,"inventory_stock",{fish_type_id: f.id,kind: "external",units: 50000,total: 200000,settle: "later"})
+    expect(p.fish_documents.last.occurred_at).to be_present
+    expect(p.expenses.count).to eq(0)
+    success(p,"save_reward_rule",{kind: "ring",name: "Khuyên đỏ",amount: 0,gift_name: "1 túi cám",priority: 0,unique_code: true,active: true})
+    success(p,"receive",{seat: 1,plan_id: p.plans.first.id})
+    v=p.visits.first
+    success(p,"managed_catch",{visit_id: v.id,fish_type_id: f.id,outcome: "pending"})
+    r=p.fish_movements.where(kind: "catch").last
+    expect(r.units).to be_nil
+    expect(p.fish_movements.sum(:lake_delta)).to eq(150000)
+    success(p,"resolve_fish",{movement_id: r.id,outcome: "keep",grams: 3000})
+    expect(p.fish_movements.sum(:lake_delta)).to eq(147000)
+    rule=p.reward_rules.first
+    success(p,"claim_reward",{movement_id: r.id,reward_rule_id: rule.id,code: "R1"})
+    command(p,"claim_reward",{movement_id: r.id,reward_rule_id: rule.id,code: "r1"})
+    expect(response.status).to eq(422)
+    expect(p.reward_claims.count).to eq(1)
+  end
+
 end

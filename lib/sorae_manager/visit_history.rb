@@ -35,13 +35,18 @@ module ::SoraeManager
         .where("details @> ?::jsonb", { visit_id: @v.id, kind: "gift" }.to_json).order(id: :desc).to_a
     end
 
+    def managed_gifts
+      @managed_gifts ||= @p.reward_claims.where(visit_id: @v.id,voided_at: nil).where.not(gift_delivered_at: nil).order(id: :desc).to_a
+    end
+
     def reward_data
       active = rewards.reject(&:voided_at)
       { total: active.sum(&:amount), offset: active.sum(&:credit_amount), cash: active.sum(&:cash_amount),
-        gift_count: gifts.length,
+        gift_count: gifts.length + managed_gifts.sum(&:quantity),
         entries: rewards.map { |r| { id: "expense-#{r.id}", name: r.name, amount: r.amount, offset: r.credit_amount,
           cash: r.cash_amount, method: r.payment_method, at: r.spent_at, note: r.note, voided: r.voided_at.present? } } +
-          gifts.map { |e| { id: "gift-#{e.id}", name: e.details["name"], at: e.created_at, gift: true } } }
+          gifts.map { |e| { id: "gift-#{e.id}", name: e.details["name"], at: e.created_at, gift: true } } +
+          managed_gifts.map { |r| { id: "managed-gift-#{r.id}", name: "#{r.quantity} × #{r.gift_name}", at: r.gift_delivered_at, gift: true } } }
     end
 
     def call(filter, page)
@@ -59,9 +64,9 @@ module ::SoraeManager
           by_line[d["line_id"]] = e
         elsif e.operation == "add_services"
           Array(d["lines"]).each { |l| by_line[l["line_id"]] = e }
-        elsif e.operation == "record_catch"
+        elsif %w[record_catch managed_catch].include?(e.operation)
           by_catch[d["catch_id"]] = e
-        elsif %w[add_expense grant_visit_reward].include?(e.operation) && d["expense_id"]
+        elsif %w[add_expense grant_visit_reward settle_reward].include?(e.operation) && d["expense_id"]
           by_expense[d["expense_id"]] = e
         end
       end
@@ -129,6 +134,7 @@ module ::SoraeManager
           ["Cấn #{money.call(r.credit_amount)} · Trả #{money.call(r.cash_amount)}", r.note].compact.join(" · "), amount: r.amount, method: r.payment_method, voided: r.voided_at.present?)
       end
       gifts.each { |e| add.call("gift-#{e.id}", "reward", "Quà hiện vật", e.created_at, e.actor_id, e.details["name"]) }
+      managed_gifts.each { |r| add.call("managed-gift-#{r.id}","reward","Khuyên / quà hiện vật",r.gift_delivered_at,r.actor_id,"#{r.quantity} × #{r.gift_name}") }
       rows.select! { |r| r[:category] == filter } unless filter == "all"
       rows.sort_by! { |r| [r[:at] || Time.at(0), r[:id]] }
       rows.reverse!

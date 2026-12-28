@@ -5,6 +5,7 @@ require "securerandom"
 require_relative "../../../lib/sorae_manager/operations"
 require_relative "../../../lib/sorae_manager/presenter"
 require_relative "../../../lib/sorae_manager/finance_report"
+require_relative "../../../lib/sorae_manager/extension_presenter"
 
 module ::SoraeManager
   class ManagerController < ::ApplicationController
@@ -12,7 +13,7 @@ module ::SoraeManager
     requires_login
     before_action :privacy
     before_action :authorize!
-    before_action :load_pond, only: [:show, :activate, :command, :report, :finance, :customer_history, :business, :delete_empty_pond, :billing, :billing_detail, :visit_history]
+    before_action :load_pond, only: [:show, :activate, :command, :report, :finance, :customer_history, :business, :delete_empty_pond, :billing, :billing_detail, :visit_history, :inventory]
 
     rescue_from RuleError do |e|
       render json: { errors: [e.message] }, status: e.is_a?(Conflict) ? :conflict : :unprocessable_entity
@@ -31,17 +32,22 @@ module ::SoraeManager
 
     def show
       p = Profile.find_by(pond_id: @pond.id)
-      return render json: { pond: Presenter.pond_row(@pond), profile: nil } unless p
-      p.with_lock { authorize_pond!; render json: Presenter.new(p).state }
+      unless p
+        raise Discourse::InvalidAccess unless owner_of_pond?
+        return render json: { pond: Presenter.pond_row(@pond), profile: nil }
+      end
+      p.with_lock { authorize_pond!; render json: state_for(p) }
     end
 
     def create_pond
+      raise Discourse::InvalidAccess unless ::SoraeManager.owner_allowed?(current_user)
       name = params[:name].is_a?(String) ? params[:name].strip : ""
       address = params[:address].is_a?(String) ? params[:address].strip : ""
       raise RuleError, "Nhập tên hồ (tối đa 140 ký tự) và địa chỉ (250 ký tự)." unless name.present? && name.length <= 140 && address.present? && address.length <= 250
       pond = nil
       current_user.with_lock do
         authorize!
+        raise Discourse::InvalidAccess unless ::SoraeManager.owner_allowed?(current_user)
         existing = own_ponds.where("lower(name) = lower(?)", name).first
         if existing
           raise RuleError, "Tên hồ đã tồn tại. Chọn hồ có sẵn hoặc nhập tên cơ sở khác." unless existing.address == address
@@ -57,13 +63,14 @@ module ::SoraeManager
     end
 
     def activate
+      raise Discourse::InvalidAccess unless owner_of_pond?
       profile = nil
       @pond.with_lock do
         authorize_pond!
         profile = Profile.find_or_create_by!(pond_id: @pond.id)
         raise RuleError, "Hồ đã lưu trữ." if profile.archived_at.present?
       end
-      profile.with_lock { authorize_pond!; render json: Presenter.new(profile).state }
+      profile.with_lock { authorize_pond!; render json: state_for(profile) }
     end
 
     def command
@@ -85,6 +92,7 @@ module ::SoraeManager
       # Serialize all changes for one pond, recheck group/ownership under lock.
       p.with_lock do
         authorize_pond!
+        ModulePolicy.check_staff!(p,current_user,operation,payload)
         previous = p.events.find_by(request_key: key)
         if previous
           raise Conflict, "Mã yêu cầu đã được dùng cho thao tác khác." unless previous.fingerprint == fingerprint && previous.actor_id == current_user.id
@@ -94,7 +102,7 @@ module ::SoraeManager
           p.events.create!(actor_id: current_user.id, request_key: key, operation: operation, fingerprint: fingerprint, details: result)
           p.update!(revision: p.revision + 1)
         end
-        render json: Presenter.new(p).state
+        render json: state_for(p)
       end
     end
 
@@ -105,6 +113,7 @@ module ::SoraeManager
       raise RuleError, "Bộ lọc hóa đơn không hợp lệ." unless %w[all active due debt paid].include?(filter) && query.is_a?(String) && query.length <= 120
       p.with_lock do
         authorize_pond!
+        raise Discourse::InvalidAccess unless ModulePolicy.full_read?(p,current_user)
         render json: Presenter.new(p).billing(filter, query, params[:page].to_i.clamp(1, 100_000))
       end
     end
@@ -113,6 +122,7 @@ module ::SoraeManager
       p = Profile.find_by!(pond_id: @pond.id)
       p.with_lock do
         authorize_pond!
+        raise Discourse::InvalidAccess unless ModulePolicy.full_read?(p,current_user)
         v = p.visits.where(status: %w[open released paid]).find(params[:visit_id])
         render json: Presenter.new(p).billing_detail(v, params[:page].to_i.clamp(1, 100_000))
       end
@@ -124,6 +134,7 @@ module ::SoraeManager
       raise RuleError, "Bộ lọc lịch sử không hợp lệ." unless VisitHistory::FILTERS.include?(filter)
       p.with_lock do
         authorize_pond!
+        raise Discourse::InvalidAccess unless ModulePolicy.full_read?(p,current_user)
         v = p.visits.find(params[:visit_id])
         render json: VisitHistory.new(p, v).call(filter, params[:page].to_i.clamp(1, 100_000))
       end
@@ -142,6 +153,7 @@ module ::SoraeManager
       pages = %i[page expense_page audit_page].map { |key| params[key].to_i.clamp(1, 100_000) }
       p.with_lock do
         authorize_pond!
+        raise Discourse::InvalidAccess unless ModulePolicy.full_read?(p,current_user)
         presenter = Presenter.new(p)
         if request.format.csv?
           rows = presenter.export_rows(day)
@@ -178,6 +190,7 @@ module ::SoraeManager
       pages = %i[page ledger_page].map { |k| params[k].to_i.clamp(1,100_000) }
       p.with_lock do
         authorize_pond!
+        raise Discourse::InvalidAccess unless ModulePolicy.full_read?(p,current_user)
         report = FinanceReport.new(p, tournament_id: raw_id, period: period)
         if request.format.csv?
           csv = CSV.generate { |out| report.export.each { |r| out << r.map { |v| safe_csv_cell(v) } } }
@@ -185,6 +198,24 @@ module ::SoraeManager
         else
           render json: report.data(*pages)
         end
+      end
+    end
+
+    def inventory
+      p = Profile.find_by!(pond_id: @pond.id)
+      begin
+        first = Date.iso8601(params[:from].to_s)
+        last = Date.iso8601(params[:to].to_s)
+        raise RuleError, "Khoảng ngày không hợp lệ (tối đa 366 ngày)." unless first.year.between?(2000,2100) && last.year.between?(2000,2100) && (last-first).between?(0,365)
+      rescue ArgumentError, TypeError
+        raise RuleError, "Ngày không hợp lệ."
+      end
+      p.with_lock do
+        authorize_pond!
+        raise Discourse::InvalidAccess unless ModulePolicy.full_read?(p,current_user)
+        fish = params[:fish_type_id].presence
+        p.fish_types.find(fish) if fish
+        render json: ExtensionPresenter.new(p).history(first,last,fish,params[:page].to_i.clamp(1,100_000))
       end
     end
 
@@ -200,20 +231,23 @@ module ::SoraeManager
       end
       p.with_lock do
         authorize_pond!
+        raise Discourse::InvalidAccess unless ModulePolicy.full_read?(p,current_user)
         render json: BusinessReport.new(p).data(first,last,page: params[:page].to_i.clamp(1,100_000),actor: params[:actor].presence,operation: params[:operation].presence,detail: true)
       end
     end
 
     def delete_empty_pond
+      raise Discourse::InvalidAccess unless owner_of_pond?
       raise RuleError, "Xác nhận xóa hồ trống." unless params[:confirm].to_s == "true"
       p = Profile.find_by(pond_id: @pond.id)
       operation = lambda do
         @pond.with_lock do
           authorize_pond!
+          raise Discourse::InvalidAccess unless owner_of_pond?
           raise RuleError, "Hồ có lịch sử giải; dùng lưu trữ." if @pond.tournaments.exists?
           raise RuleError, "Hồ vừa được kích hoạt; tải lại trước khi xóa." if !p && Profile.exists?(pond_id: @pond.id)
           if p
-            scopes = [p.visits,p.bookings,p.customers,p.categories,p.products,p.plans,p.events,p.program_finances,p.expenses,p.incomes,p.fish_types,p.fish_documents,p.manual_debts,p.day_closes]
+            scopes = [p.visits,p.bookings,p.customers,p.categories,p.products,p.plans,p.events,p.program_finances,p.expenses,p.incomes,p.fish_types,p.fish_documents,p.manual_debts,p.day_closes,p.members,p.fish_movements,p.reward_rules,p.reward_claims]
             raise RuleError, "Hồ có dữ liệu; dùng lưu trữ để bảo toàn lịch sử." if scopes.any?(&:exists?)
             p.destroy!
           end
@@ -229,6 +263,7 @@ module ::SoraeManager
       page = params[:page].to_i.clamp(1, 100_000)
       p.with_lock do
         authorize_pond!
+        raise Discourse::InvalidAccess unless ModulePolicy.full_read?(p,current_user)
         customer = p.customers.find(params[:customer_id])
         render json: Presenter.new(p).customer_history(customer, page)
       end
@@ -257,22 +292,37 @@ module ::SoraeManager
     end
 
     def owned_ponds
+      return ::SoraeTournaments::Pond.none unless ::SoraeManager.owner_allowed?(current_user)
       current_user.admin? ? ::SoraeTournaments::Pond.all : own_ponds
     end
 
+    def accessible_ponds
+      shared = Profile.where(id: Member.where(user_id: current_user.id).select(:profile_id)).select(:pond_id)
+      owned_ponds.or(::SoraeTournaments::Pond.where(id: shared))
+    end
+
+    def owner_of_pond?
+      owned_ponds.exists?(id: @pond.id)
+    end
+
+    def state_for(p)
+      return ExtensionPresenter.new(p).limited(current_user) unless ModulePolicy.full_read?(p,current_user)
+      Presenter.new(p).state.merge(extension: ExtensionPresenter.new(p).data(current_user))
+    end
+
     def pond_rows
-      ponds = owned_ponds.order(:name, :id).to_a
+      ponds = accessible_ponds.order(:name, :id).to_a
       configured = Profile.where(pond_id: ponds.map(&:id)).index_by(&:pond_id)
       ponds.map { |pond| Presenter.pond_row(pond, configured[pond.id]&.id).merge(archived_at: configured[pond.id]&.archived_at) }
     end
 
     def load_pond
-      @pond = owned_ponds.find(params[:id])
+      @pond = accessible_ponds.find(params[:id])
     end
 
     def authorize_pond!
       authorize!
-      raise Discourse::InvalidAccess unless owned_ponds.exists?(id: @pond.id)
+      raise Discourse::InvalidAccess unless accessible_ponds.exists?(id: @pond.id)
     end
   end
 end

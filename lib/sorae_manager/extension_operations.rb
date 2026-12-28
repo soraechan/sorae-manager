@@ -1,0 +1,344 @@
+# frozen_string_literal: true
+require_relative "module_policy"
+module ::SoraeManager
+  module ExtensionOperations
+    MAX_DOC = BusinessOperations::MAX_DOC
+    def save_modules
+      key = str("module", 40, required: true)
+      check!(ModulePolicy::DEFAULTS.key?(key), "Chức năng không hợp lệ.")
+      enabled = bool("enabled")
+      config = @p.module_settings.deep_dup
+      current = ModulePolicy.settings(@p)
+      if !enabled && %w[live catch].include?(key)
+        check!(!TournamentBridge.event_scope(@p).where(deleted_at: nil,status: %w[open closed running settling]).exists?, "Hoàn tất chương trình đang hoạt động trước khi tắt.")
+      end
+      if enabled && %w[flip ring overview].include?(key)
+        check!(current["inventory"] && current["catch"], "Bật quản lý tồn cá và báo cá trước.")
+      end
+      if !enabled && %w[inventory catch].include?(key)
+        check!(%w[flip ring overview].none? { |m| current[m] }, "Tắt lật vợt, khuyên và tổng quan trước.")
+        check!(!@p.fish_movements.where(kind: "catch", outcome: "pending").exists?, "Hoàn tất cá đang chờ xử lý trước.")
+      end
+      if key == "inventory" && current[key] != enabled
+        @p.fish_types.where.not(tracking_unit: nil).update_all(inventory_ready: false)
+      end
+      config["enabled"] = current.merge(key=>enabled)
+      @p.update!(module_settings: config)
+      { module: key, before: current[key], enabled: enabled }
+    end
+
+    def order_modules
+      group = str("group", 20, required: true)
+      allowed = { "nav"=>ModulePolicy::NAV, "quick"=>ModulePolicy::QUICK }[group]
+      check!(allowed, "Nhóm sắp xếp không hợp lệ.")
+      order = @data["order"]
+      check!(order.is_a?(Array) && order.all? { |r| r.is_a?(String) } && order.sort == allowed.sort, "Danh sách sắp xếp không hợp lệ.")
+      before = ModulePolicy.order(@p,group,allowed)
+      @p.update!(module_settings: @p.module_settings.merge(group=>order))
+      { group: group, before: before, after: order }
+    end
+
+    def save_member
+      username = str("username", 100, required: true)
+      user = ::User.find_by(username_lower: username.delete_prefix("@").downcase)
+      check!(user && user.active? && !user.suspended? && !user.staged? && user.id != @p.pond.owner_id, "Tài khoản không hợp lệ hoặc là chủ hồ.")
+      permissions = @data["permissions"]
+      check!(permissions.is_a?(Array) && permissions.all? { |r| r.is_a?(String) && (ModulePolicy::STAFF_ACTIONS + ["full_read"]).include?(r) }, "Quyền không hợp lệ.")
+      permissions = permissions.uniq
+      check!(permissions.include?("full_read") || (permissions - ModulePolicy::LIMITED).empty?, "Quyền điều hành tài chính và khách hàng cần cấp quyền xem đầy đủ một cách rõ ràng.")
+      row = optional_id("member_id") ? item(@p.members,"member_id") : @p.members.find_or_initialize_by(user_id: user.id)
+      check!(row.user_id==user.id,"Không đổi username khi sửa quyền; thu hồi rồi thêm tài khoản mới.")
+      check!(row.persisted? || @p.members.count < 10, "Tối đa 10 tài khoản được chia sẻ cho mỗi hồ.")
+      before = row.permissions
+      row.update!(permissions: permissions)
+      { user_id: user.id, username: user.username, before: before, after: permissions }
+    end
+
+    def remove_member
+      row = item(@p.members, "member_id")
+      before = row.permissions
+      row.destroy!
+      { user_id: row.user_id, removed: true, before: before }
+    end
+
+    def managed_time
+      t = @data["occurred_at"].present? ? local_time("occurred_at") : Time.current
+      check!(t.year.between?(2000,2100) && t <= Time.current + 1.minute, "Thời điểm không hợp lệ hoặc ở tương lai.")
+      t
+    end
+
+    def inventory_type
+      f = item(@p.fish_types, "fish_type_id")
+      unit = str("unit", 8, required: true)
+      check!(%w[head gram].include?(unit), "Chọn đơn vị tồn.")
+      # Unit becomes immutable after the first journal entry.
+      check!(!@p.fish_movements.where(fish_type_id: f.id).exists? || f.tracking_unit == unit, "Không đổi đơn vị khi đã có lịch sử.")
+      f.update!(tracking_unit: unit, low_stock: int("low_stock",0,1_000_000_000))
+      { fish_type_id: f.id, unit: unit }
+    end
+
+    def inventory_balance(f)
+      scope = @p.fish_movements.where(fish_type_id: f.id)
+      [scope.sum(:lake_delta), scope.sum(:trang_delta)]
+    end
+
+    def tracked_fish
+      f = item(@p.fish_types.where.not(tracking_unit: nil), "fish_type_id")
+      check!(f.inventory_ready?, "Hãy đối soát tồn đầu kỳ của loại cá trước.")
+      f
+    end
+
+    def movement!(f, kind, at:, units: nil, weight: nil, lake: 0, trang: 0, **extra)
+      a,b = inventory_balance(f)
+      check!(a+lake >= 0 && b+trang >= 0, "Tồn cá không đủ. Kiểm tra lại hoặc đối soát tồn.")
+      baseline = @p.fish_movements.where(fish_type_id: f.id,kind: "reconcile").minimum(:occurred_at)
+      check!(kind=="reconcile" || !baseline || at >= baseline.change(sec: 0), "Thời điểm trước tồn đầu kỳ đã đối soát.")
+      @p.fish_movements.create!(fish_type_id: f.id, kind: kind, unit: f.tracking_unit, actor_id: @actor.id,
+        occurred_at: at, units: units, weight_grams: weight, lake_delta: lake, trang_delta: trang, **extra)
+    end
+
+    def inventory_reconcile
+      f = item(@p.fish_types.where.not(tracking_unit: nil), "fish_type_id")
+      check!(!@p.fish_movements.where(fish_type_id: f.id,kind: "catch",outcome: "pending").exists?, "Xử lý cá đang chờ trước khi đối soát.")
+      lake = int("lake",0,1_000_000_000)
+      trang = int("trang",0,1_000_000_000)
+      check!(f.tracking_unit != "gram" || trang == f.stock_grams, "Tồn tráng theo kg phải trùng sổ cá hiện tại; điều chỉnh phiếu cá trước.")
+      a,b = inventory_balance(f)
+      r = movement!(f,"reconcile",at: Time.current,lake: lake-a,trang: trang-b,note: str("reason",250,required: true))
+      f.update!(inventory_ready: true)
+      { movement_id: r.id, fish_type_id: f.id, before: [a,b], after: [lake,trang] }
+    end
+
+    def inventory_stock
+      f = tracked_fish
+      kind = str("kind",20,required: true)
+      check!(%w[external transfer loss].include?(kind),"Chọn nghiệp vụ bồi/hao hụt.")
+      units = int("units",1,1_000_000_000)
+      grams = f.tracking_unit == "gram" ? units : (@data["grams"].blank? ? nil : int("grams",1,1_000_000_000))
+      at = managed_time
+      note = str("note",500,required: kind == "loss")
+      doc = nil
+      if kind == "external"
+        total = int("total",0,MAX_DOC)
+        # Use legacy document+settlement ledger exactly once. No cash without confirmation.
+        doc = @p.fish_documents.create!(kind: "stock",mode: "lake",actor_id: @actor.id,occurred_at: at,
+          items: [{ "fish_type_id"=>f.id,"name"=>f.name,"grams"=>grams,"count"=>f.tracking_unit=="head" ? units : nil,"price"=>0,"value"=>total,"cost"=>0 }],
+          original_total: total,total: total,party: str("party",120),note: note)
+        method = str("settle",20) || "later"
+        check!(%w[later cash transfer].include?(method),"Chọn cách thanh toán.")
+        if method != "later" && total.positive?
+          check!(@data["confirmed"] == true,"Xác nhận đã thực chi.")
+          fish_settle!(doc,total,method)
+        end
+        r = movement!(f,"stock",at: at,units: units,weight: grams,lake: units,source_id: doc.id,note: note)
+      elsif kind == "transfer"
+        check!(grams.present? || f.stock_grams.zero?, "Nhập số kg để đồng bộ sổ cá tráng hiện tại.")
+        if grams
+          check!(f.stock_grams >= grams,"Không đủ kg trong sổ tráng.")
+          cost = grams == f.stock_grams ? f.stock_cost : (f.stock_cost*grams+f.stock_grams/2)/f.stock_grams
+          f.update!(stock_grams: f.stock_grams-grams,stock_cost: f.stock_cost-cost)
+        end
+        r = movement!(f,"transfer",at: at,units: units,weight: grams,lake: units,trang: -units,note: note)
+      else
+        r = movement!(f,"loss",at: at,units: units,weight: grams,lake: -units,note: note)
+      end
+      { movement_id: r.id, fish_document_id: doc&.id, fish_type_id: f.id, kind: kind, occurred_at: at.iso8601 }
+    end
+
+    # Existing fish transactions remain unchanged if the optional module is off.
+    # If tracking is active, journal the already-accounted operation, never create a second receipt.
+    def sync_inventory_document!(doc)
+      return unless ModulePolicy.on?(@p,"inventory")
+      doc.items.each do |row|
+        f = @p.fish_types.find(row["fish_type_id"])
+        next unless f.tracking_unit && f.inventory_ready?
+        units = f.tracking_unit == "head" ? row["count"] : row["grams"]
+        check!(units.to_i.positive?, "Nhập số con trắm đen trên phiếu để đồng bộ tồn.")
+        source = nil
+        lake,trang = case doc.kind
+        when "stock" then [units,0]
+        when "buy"
+          if doc.visit_id
+            raw = Array(@data["items"]).find { |x| x["fish_type_id"].to_i==f.id }
+            source_id = raw && raw["catch_movement_id"]
+            check!(source_id.to_s.match?(/\A\d{1,15}\z/), "Nhập mã báo cá đang chờ/đã mang về để thu mua, tránh trừ tồn hai lần.")
+            source = @p.fish_movements.where(kind: "catch",visit_id: doc.visit_id,fish_type_id: f.id,outcome: %w[pending keep]).find(source_id)
+            check!(!source.units || source.units==units, "Số con/kg trên phiếu phải khớp báo cá cần thu mua.")
+            check!(!@p.reward_claims.where(fish_movement_id: source.id,voided_at: nil,kind: "flip").exists?, "Cá đã tính lật vợt.")
+            # A kept catch already left the lake. A pending catch has not.
+            lake_change = doc.mode=="trang" ? (source.outcome=="keep" ? 0 : -units) : (source.outcome=="keep" ? units : 0)
+            source.update!(outcome: doc.mode=="trang" ? "buy_trang" : "buy_lake",units: units,weight_grams: row["grams"])
+            [lake_change,doc.mode=="trang" ? units : 0]
+          else
+            # A purchase not linked to a visit is an external source.
+            doc.mode=="trang" ? [0,units] : [units,0]
+          end
+        when "sell" then [0,-units]
+        when "adjust"
+          case doc.mode
+          when "count_up" then [0,units]
+          when "lake" then [units,-units]
+          else [0,-units]
+          end
+        end
+        movement!(f,"document_#{doc.kind}",at: doc.occurred_at||doc.created_at,units: units,weight: row["grams"],lake: lake,trang: trang,source_id: doc.id,visit_id: doc.visit_id,note: doc.reason)
+      end
+    end
+
+    def managed_catch
+      v = open_visit
+      check!(!v.tournament_links.where(released_at: nil).exists?, "Báo cá giải trong SORAE TRỰC TIẾP; không nhập trùng.")
+      f = tracked_fish
+      qty = f.tracking_unit=="head" ? int("quantity",1,1000) : 1
+      grams = @data["grams"].blank? ? nil : int("grams",1,1_000_000_000)
+      units = f.tracking_unit=="head" ? qty : grams
+      outcome = str("outcome",20,required: true)
+      check!(%w[pending release keep flip].include?(outcome),"Chọn cách xử lý cá.")
+      check!(outcome!="flip" || ModulePolicy.on?(@p,"flip"),"Lật vợt đang tắt.")
+      check!(outcome!="keep" || units.present?, "Chưa có kg: chọn chờ xử lý.")
+      check!(v.catches.count < 2000,"Đã đạt giới hạn báo cá.")
+      at = managed_time
+      note = str("note",500)
+      c = v.catches.create!(quantity: qty, grams: (qty==1 && grams && grams<=1_000_000 ? grams : nil),species: f.name,note: note)
+      snapshot = reward_snapshot(f.id,at,outcome=="flip" ? %w[flip ring] : %w[ring])
+      r = movement!(f,"catch",at: at,units: units,weight: grams,lake: outcome=="keep" ? -units : 0,outcome: outcome,visit_id: v.id,catch_id: c.id,note: note,reward_snapshot: snapshot)
+      { visit_id: v.id, catch_id: c.id, movement_id: r.id, outcome: outcome }
+    end
+
+    def resolve_fish
+      r = item(@p.fish_movements.where(kind: "catch",outcome: "pending"),"movement_id")
+      f = @p.fish_types.find(r.fish_type_id)
+      check!(f.inventory_ready?, "Cần đối soát tồn trước.")
+      outcome = str("outcome",20,required: true)
+      check!(%w[release keep flip].include?(outcome),"Chọn cách xử lý.")
+      check!(outcome!="flip" || ModulePolicy.on?(@p,"flip"),"Lật vợt đang tắt.")
+      grams = @data["grams"].blank? ? r.weight_grams : int("grams",1,1_000_000_000)
+      units = f.tracking_unit=="head" ? r.units : grams
+      check!(outcome!="keep" || units.present?, "Nhập kg hoặc chọn thả hồ.")
+      at = managed_time
+      check!(at >= r.occurred_at.change(sec: 0),"Giờ xử lý trước khi lên cá.")
+      move = movement!(f,"resolve",at: at,units: units,weight: grams,lake: outcome=="keep" ? -units : 0,source_id: r.id,visit_id: r.visit_id,note: str("note",500))
+      snapshot = r.reward_snapshot
+      snapshot += reward_snapshot(f.id,at,["flip"]) if outcome=="flip"
+      r.update!(outcome: outcome, units: units,weight_grams: grams,reward_snapshot: snapshot)
+      { visit_id: r.visit_id, movement_id: r.id, resolution_id: move.id, outcome: outcome }
+    end
+
+    def void_managed_catch
+      r = item(@p.fish_movements.where(kind: "catch").where.not(outcome: "void"),"movement_id")
+      check!(!%w[buy_trang buy_lake].include?(r.outcome),"Cá đã liên kết phiếu thu mua; không hủy riêng.")
+      check!(!@p.reward_claims.where(fish_movement_id: r.id,voided_at: nil).exists?, "Hủy khoản thưởng chưa trao trước khi hủy cá.")
+      f = @p.fish_types.find(r.fish_type_id)
+      reason = str("reason",250,required: true)
+      check!(f.inventory_ready?, "Cần đối soát tồn trước.")
+      movement!(f,"void_catch",at: Time.current,lake: r.outcome=="keep" ? r.units : 0,source_id: r.id,visit_id: r.visit_id,note: reason)
+      @p.visits.find(r.visit_id).catches.find(r.catch_id).update!(voided_at: Time.current)
+      r.update!(outcome: "void")
+      { visit_id: r.visit_id, catch_id: r.catch_id, movement_id: r.id, reason: reason }
+    end
+
+    def save_reward_rule
+      r = find_or_new(@p.reward_rules)
+      kind = str("kind",12,required: true)
+      check!(%w[flip ring].include?(kind) && ModulePolicy.on?(@p,kind),"Bật chức năng thưởng tương ứng.")
+      check!(!r.persisted? || r.kind == kind,"Không đổi loại quy tắc.")
+      fish = optional_id("fish_type_id")
+      @p.fish_types.find(fish) if fish
+      amount = int("amount",0,MAX_DOC)
+      gift = str("gift_name",250)
+      check!(amount.positive? || gift.present?, "Nhập tiền hoặc tên hiện vật.")
+      check!(kind!="flip" || (fish && amount.positive? && gift.nil?), "Lật vợt cần loại cá và giá tiền.")
+      from = @data["starts_at"].present? ? local_time("starts_at") : nil
+      to = @data["ends_at"].present? ? local_time("ends_at") : nil
+      check!(!from || !to || to>from,"Giờ kết thúc phải sau giờ bắt đầu.")
+      weekday = str("weekdays",20)
+      check!(!weekday || weekday.match?(/\A[0-6](,[0-6])*\z/),"Ngày lặp dùng 0–6, cách nhau dấu phẩy (0 là Chủ nhật).")
+      start_clock = str("start_clock",5)
+      end_clock = str("end_clock",5)
+      check!((!start_clock && !end_clock) || [start_clock,end_clock].all? { |x| x && x.match?(/\A(?:[01]\d|2[0-3]):[0-5]\d\z/) } && start_clock < end_clock,"Nhập khung giờ trong cùng ngày.")
+      cap = @data["limit_count"].blank? ? nil : int("limit_count",1,1_000_000)
+      unique = @data["unique_code"] == true
+      check!(kind=="ring" || (!cap && !unique),"Giới hạn và mã dùng cho khuyên.")
+      check!(r.persisted? || @p.reward_rules.count < 500,"Tối đa 500 quy tắc.")
+      before = r.persisted? ? r.attributes : nil
+      r.update!(kind: kind, name: str("name",120,required: true),fish_type_id: fish, amount: amount, gift_name: gift, active: bool("active"),
+        schedule: { "starts_at"=>from&.iso8601,"ends_at"=>to&.iso8601,"weekdays"=>weekday,"start_clock"=>start_clock,"end_clock"=>end_clock,"stock_day"=>@data["stock_day"]==true },
+        priority: int("priority",0,10000),limit_count: cap,unique_code: unique)
+      { reward_rule_id: r.id,before: before,after: r.attributes }
+    end
+
+    def applicable_rule?(rule, fish, at)
+      return false unless rule.active && (!rule.fish_type_id || rule.fish_type_id==fish)
+      s = rule.schedule
+      local = at.in_time_zone(Presenter::ZONE)
+      (!s["stock_day"] || @p.fish_movements.where(fish_type_id: fish,kind: %w[stock document_stock transfer]).where(occurred_at: local.beginning_of_day...local.end_of_day).exists?) &&
+        (!s["starts_at"] || at>=Time.iso8601(s["starts_at"])) &&
+        (!s["ends_at"] || at<Time.iso8601(s["ends_at"])) &&
+        (!s["weekdays"] || s["weekdays"].split(",").include?(local.wday.to_s)) &&
+        (!s["start_clock"] || (local.strftime("%H:%M")>=s["start_clock"] && local.strftime("%H:%M")<s["end_clock"]))
+    end
+
+    def reward_snapshot(fish, at, kinds)
+      candidates = @p.reward_rules.where(kind: kinds.select { |k| ModulePolicy.on?(@p,k) },active: true).order(priority: :desc,id: :desc)
+        .select { |r| applicable_rule?(r,fish,at) }
+      (candidates.select { |r| r.kind=="ring" } + candidates.select { |r| r.kind=="flip" }.first(1)).map { |r| r.attributes.slice("id","kind","name","fish_type_id","amount","gift_name","limit_count","unique_code","schedule","priority") }
+    end
+
+    def claim_reward
+      r = item(@p.fish_movements.where(kind: "catch").where.not(outcome: "void"),"movement_id")
+      v = @p.visits.where.not(status: "cancelled").find(r.visit_id)
+      rule = item(@p.reward_rules,"reward_rule_id")
+      snapshot = r.reward_snapshot.find { |x| x["id"]==rule.id }
+      check!(snapshot && ModulePolicy.on?(@p,rule.kind),"Không có bảng thưởng hợp lệ tại thời điểm cá lên/lật vợt, hoặc chương trình đang tắt.")
+      if rule.kind=="flip"
+        check!(r.outcome=="flip","Xác nhận lật vợt và thả cá trước.")
+        check!(!@p.reward_claims.where(fish_movement_id: r.id,kind: "flip",voided_at: nil).exists?, "Cá đã tính lật vợt.")
+      end
+      scope = @p.reward_claims.where(reward_rule_id: rule.id,voided_at: nil)
+      qty = rule.kind=="flip" ? (r.unit=="head" ? r.units : 1) : (@data["quantity"].blank? ? 1 : int("quantity",1,1000))
+      cap = snapshot["limit_count"]
+      check!(!cap || scope.sum(:quantity)+qty <= cap,"Đã hết khuyên/quà theo giới hạn.")
+      code = str("code",100,required: snapshot["unique_code"])&.downcase
+      check!(!code || rule.kind=="ring","Mã riêng chỉ dùng cho khuyên.")
+      check!(!code || !@p.reward_claims.where(code: code,voided_at: nil).exists?, "Mã khuyên đã được sử dụng.")
+      check!(!code || qty==1,"Mỗi mã khuyên chỉ tương ứng một phần; nhập riêng từng mã.")
+      amount = snapshot["amount"]*qty
+      check!(amount <= MAX_DOC,"Tổng thưởng vượt giới hạn.")
+      claim = @p.reward_claims.create!(reward_rule_id: rule.id,fish_movement_id: r.id,visit_id: v.id,actor_id: @actor.id,
+        kind: rule.kind,name: snapshot["name"],quantity: qty,amount: amount,gift_name: snapshot["gift_name"],code: code,proof: str("proof",500),rule_snapshot: snapshot)
+      { visit_id: v.id, reward_claim_id: claim.id, amount: amount, gift: claim.gift_name }
+    end
+
+    def settle_reward
+      claim = item(@p.reward_claims.where(voided_at: nil),"claim_id")
+      v = @p.visits.where.not(status: "cancelled").find(claim.visit_id)
+      amount = int("amount",0,claim.balance)
+      method = str("method",20,required: true)
+      check!(%w[offset cash transfer].include?(method),"Hình thức không hợp lệ.")
+      deliver = @data["deliver"] == true
+      check!(amount.positive? || deliver,"Không có nội dung thanh toán.")
+      check!(!deliver || (claim.gift_name.present? && !claim.gift_delivered_at),"Quà đã trao hoặc không có quà.")
+      check!(@data["confirmed"]==true,"Xác nhận chỉ ghi khoản đã thực trao/cấn.")
+      check!(method!="offset" || amount<=v.balance,"Cấn không vượt số tiền còn phải thu; phần còn lại lưu phải trả.")
+      credit = method=="offset" ? amount : 0
+      paid = amount-credit
+      expense = nil
+      if amount.positive?
+        expense = @p.expenses.create!(name: "#{claim.kind=='flip' ? 'Lật vợt' : 'Khuyên'} · #{claim.name}"[0,120],amount: amount,credit_amount: credit,
+          visit_id: v.id,category: "rung",reference: "sm043:rung:sm044:#{claim.id}:#{SecureRandom.uuid}",payment_method: method=="offset" ? "other" : method,spent_at: Time.current)
+        v.update!(award_credit: v.award_credit+credit)
+        v.update!(status: "paid") if v.status=="released" && v.balance.zero?
+      end
+      claim.update!(credit: claim.credit+credit,paid: claim.paid+paid,gift_delivered_at: deliver ? Time.current : claim.gift_delivered_at)
+      { visit_id: v.id,reward_claim_id: claim.id,expense_id: expense&.id,credit: credit,paid: paid,gift_delivered: deliver,balance: claim.balance }
+    end
+
+    def void_reward
+      r = item(@p.reward_claims.where(voided_at: nil),"claim_id")
+      check!(r.credit.zero? && r.paid.zero? && !r.gift_delivered_at,"Khoản đã trao/cấn phải đối soát, không hủy trực tiếp.")
+      reason = str("reason",250,required: true)
+      r.update!(voided_at: Time.current)
+      { visit_id: r.visit_id,reward_claim_id: r.id,reason: reason }
+    end
+  end
+end

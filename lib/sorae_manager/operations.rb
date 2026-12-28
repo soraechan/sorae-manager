@@ -8,6 +8,7 @@ require "securerandom"
 require_relative "tournament_bridge"
 require_relative "business_operations"
 require_relative "business_report"
+require_relative "extension_operations"
 
 module ::SoraeManager
   class RuleError < StandardError; end
@@ -15,12 +16,15 @@ module ::SoraeManager
 
   class Operations
     include BusinessOperations
+    include ExtensionOperations
     MAX_MONEY = 100_000_000
     ACTIONS = %w[configure save_category save_product save_plan save_customer
       book move_booking cancel_booking receive extend edit_session edit_guest add_service add_services void_line move record_catch void_catch
       checkout pay release link_tournament link_history cancel_visit add_expense void_expense save_program_finance add_income void_income
       rename_pond archive_pond restore_pond batch_release release_unpaid batch_pay close_day customer_debt_pay customer_debt_adjust
-      save_fish_type fish_document fish_settlement book_calendar grant_visit_reward].freeze
+      save_fish_type fish_document fish_settlement book_calendar grant_visit_reward
+      save_modules order_modules save_member remove_member inventory_type inventory_reconcile inventory_stock
+      managed_catch resolve_fish void_managed_catch save_reward_rule claim_reward settle_reward void_reward].freeze
 
     def initialize(profile, actor, payload)
       @p = profile
@@ -32,6 +36,8 @@ module ::SoraeManager
     def execute!(operation)
       check!(ACTIONS.include?(operation), "Thao tác không hợp lệ.")
       check!(!@p.archived_at || operation == "restore_pond", "Hồ đã lưu trữ; khôi phục trước khi sửa.")
+      ModulePolicy.check_command!(@p,operation,@data)
+      ModulePolicy.check_staff!(@p,@actor,operation,@data)
       send(operation)
     end
 
@@ -370,6 +376,7 @@ module ::SoraeManager
     def record_catch
       v = open_visit
       check!(!v.tournament_links.where(released_at: nil).exists?, "Lượt đang liên kết giải: dùng Báo / cân cá trong Giải đấu để tính giải một lần.")
+      check!(!ModulePolicy.on?(@p,"inventory") || !@p.fish_types.where(inventory_ready: true).exists?, "Dùng báo cá theo loại trong quản lý tồn cá.")
       qty = int("quantity", 1, 1000)
       grams = @data["grams"].blank? ? nil : int("grams", 1, 1_000_000)
       check!(grams.nil? || qty == 1, "Cân từng con hoặc báo số lượng không cân.")
@@ -381,6 +388,7 @@ module ::SoraeManager
     def void_catch
       v = open_visit
       r = item(v.catches.where(voided_at: nil), "catch_id")
+      check!(!@p.fish_movements.where(catch_id: r.id).exists?, "Hủy tại nhật ký quản lý cá để cập nhật tồn.")
       reason = str("reason", 250, required: true)
       r.update!(voided_at: Time.current)
       { visit_id: v.id, catch_id: r.id, reason: reason }
@@ -494,6 +502,7 @@ module ::SoraeManager
       reason = str("reason", 250, required: true)
       check!(v.paid_amount.zero? && v.award_credit.zero? && v.deposit_credit.zero? && v.fish_credit.zero? && !@p.fish_documents.where(visit_id: v.id).exists?, "Lượt đã thu hoặc cấn trừ, không được hủy trực tiếp.")
       check!(!v.tournament_links.exists?, "Lượt có lịch sử giải đấu. Hãy trả ô thay vì hủy.")
+      check!(!@p.fish_movements.where(visit_id: v.id,kind: "catch").where.not(outcome: "void").exists?, "Có dữ liệu cá, hãy trả ô hoặc đính chính cá trước.")
       v.update!(status: "cancelled", closed_at: Time.current, subtotal: v.calculate_total)
       { visit_id: v.id, seat: v.seat, reason: reason }
     end
@@ -619,7 +628,7 @@ module ::SoraeManager
 
     def void_expense
       r = item(@p.expenses.where(voided_at: nil), "expense_id")
-      check!(!r.reference.to_s.start_with?("sm041:"), "Giao dịch đồng bộ không được hủy trực tiếp từ sổ thu chi.")
+      check!(!r.reference.to_s.start_with?("sm041:", "sm043:rung:sm044:"), "Giao dịch đồng bộ không được hủy trực tiếp từ sổ thu chi.")
       reason = str("reason", 250, required: true)
       # Void only erroneous entries, never claim a real-world refund. Keep the audit.
       if r.credit_amount.positive?

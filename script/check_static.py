@@ -33,7 +33,7 @@ for file in ROOT.glob("assets/javascripts/discourse/**/*"):
 for path in ROOT.glob("config/**/*.yml"):
     yaml.safe_load(path.read_text());check(True, f"{path.name}: valid YAML")
 
-ops=read("lib/sorae_manager/operations.rb")+"\n"+read("lib/sorae_manager/business_operations.rb")
+ops=read("lib/sorae_manager/operations.rb")+"\n"+read("lib/sorae_manager/business_operations.rb")+"\n"+read("lib/sorae_manager/extension_operations.rb")
 controller=read("app/controllers/sorae_manager/manager_controller.rb")
 migration="\n".join(p.read_text() for p in sorted((ROOT/"db/migrate").glob("*.rb")))
 client=read("assets/javascripts/discourse/components/sorae-manager.gjs")
@@ -45,7 +45,7 @@ for f in ROOT.glob("app/models/sorae_manager/*.rb"):
     table=re.search(r'self.table_name = "([^"]+)"',f.read_text()).group(1)
     check(f"create_table :{table}" in migration,f"table missing: {table}")
 check("ALTER TABLE sorae_tournaments" not in migration and "add_reference :sorae_tournaments" not in migration,"Live schema unchanged")
-check("current_user.id" in controller and "owned_ponds.find" in controller,"owner scoping exists")
+check("current_user.id" in controller and "accessible_ponds.find" in controller,"owner scoping exists")
 check("GroupUser.exists?" in read("plugin.rb") and "return true if user.admin?" in read("plugin.rb"),"owner group gate and admin access exist")
 check("p.with_lock" in controller and "p.revision == revision.to_i" in controller and "fingerprint" in controller,"lock/retry checks exist")
 check("unit_price: product.price" in ops and "unit_price: plan.price" in ops,"snapshot prices")

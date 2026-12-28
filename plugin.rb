@@ -2,7 +2,7 @@
 
 # name: sorae-manager
 # about: SORAE Quản lý hồ câu – vận hành, dịch vụ, khách quen và thanh toán
-# version: 0.4.3
+# version: 0.4.4
 # authors: Sorae.vn
 
 enabled_site_setting :sorae_manager_enabled
@@ -12,7 +12,7 @@ register_svg_icon "store"
 module ::SoraeManager
   PLUGIN_NAME = "sorae-manager"
 
-  def self.allowed?(user)
+  def self.owner_allowed?(user)
     return false unless SiteSetting.sorae_manager_enabled && user && user.active? && !user.suspended? && !user.staged?
     return true if user.admin?
     configured = SiteSetting.sorae_manager_allowed_groups.to_s.split(/[;,|]/).map(&:strip).reject(&:blank?)
@@ -23,6 +23,13 @@ module ::SoraeManager
       ::Group.where(name: legacy).pluck(:id)
     end
     group_ids.any? && ::GroupUser.exists?(group_id: group_ids, user_id: user.id)
+  end
+
+  def self.allowed?(user)
+    return true if owner_allowed?(user)
+    return false unless SiteSetting.sorae_manager_enabled && user && user.active? && !user.suspended? && !user.staged?
+    ActiveRecord::Base.connection.data_source_exists?("sorae_manager_members") &&
+      ::SoraeManager::Member.exists?(user_id: user.id)
   end
 
   def self.live_available?

@@ -10,6 +10,7 @@ SoraeManager::Engine.routes.draw do
   get "/ponds/:id/billing" => "manager#billing", defaults: { format: :json }, constraints: { id: /\d+/ }
   get "/ponds/:id/billing/:visit_id" => "manager#billing_detail", defaults: { format: :json }, constraints: { id: /\d+/, visit_id: /\d+/ }
   get "/ponds/:id/visits/:visit_id/history" => "manager#visit_history", defaults: { format: :json }, constraints: { id: /\d+/, visit_id: /\d+/ }
+  get "/ponds/:id/inventory" => "manager#inventory", defaults: { format: :json }, constraints: { id: /\d+/ }
   get "/ponds/:id/business" => "manager#business", defaults: { format: :json }, constraints: { id: /\d+/ }
   post "/ponds/:id/activate" => "manager#activate", defaults: { format: :json }, constraints: { id: /\d+/ }
   post "/ponds/:id/command" => "manager#command", defaults: { format: :json }, constraints: { id: /\d+/ }

@@ -16,7 +16,7 @@ module ::SoraeManager
     end
 
     def self.fish_row(r, settlements: false)
-      row = r.slice(:id,:kind,:mode,:party,:visit_id,:customer_id,:tournament_id,:actor_id,:items,:extra,:original_total,:total,:cost,:cash_settled,:offset_amount,:invoice_amount,:reason,:note,:attachment_ref,:created_at)
+      row = r.slice(:id,:kind,:mode,:party,:visit_id,:customer_id,:tournament_id,:actor_id,:items,:extra,:original_total,:total,:cost,:cash_settled,:offset_amount,:invoice_amount,:reason,:note,:attachment_ref,:created_at,:occurred_at)
       row.merge(balance: r.balance, settlements: settlements ? r.settlements.order(:id).map { |s| s.slice(:id,:method,:amount,:created_at,:actor_id) } : [])
     end
 
@@ -43,7 +43,7 @@ module ::SoraeManager
       identifiable = visits.where.not(customer_id: nil)
       distinct = identifiable.distinct.count(:customer_id)
       returning = identifiable.where(customer_id: @p.visits.where.not(status: "cancelled").where("started_at < ?",period.begin).select(:customer_id)).distinct.count(:customer_id)
-      fish = @p.fish_documents.where(created_at: period)
+      fish = @p.fish_documents.where("COALESCE(occurred_at, created_at) >= ? AND COALESCE(occurred_at, created_at) < ?",period.begin,period.end)
       # Money paid later appears in Income/Expense in the payment's day, not again as a sale.
       grouped = fish.group(:kind,:mode).sum(:total)
       fish_summary = grouped.map do |(kind,mode), total|
@@ -65,6 +65,7 @@ module ::SoraeManager
         open_visits: @p.visits.where(status:"open").count, captured_at: Time.current.iso8601,
         open_debt: @p.visits.where(status: "open").includes(:lines).to_a.sum(&:balance) }
       # Snapshot is compact/immutable; large details are paginated for live reads.
+      result[:managed_fish] = ExtensionPresenter.new(@p).period_summary(first,last) if ModulePolicy.on?(@p,"inventory")
       if detail
         events = scope.order(id: :desc).offset((page-1)*50).limit(50).to_a
         users = User.where(id: events.map(&:actor_id)).pluck(:id,:username).to_h

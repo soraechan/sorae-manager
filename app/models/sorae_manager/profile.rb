@@ -17,6 +17,10 @@ module ::SoraeManager
     has_many :day_closes, class_name: "SoraeManager::DayClose"
     has_many :fish_types, class_name: "SoraeManager::FishType"
     has_many :fish_documents, class_name: "SoraeManager::FishDocument"
+    has_many :members, class_name: "SoraeManager::Member"
+    has_many :fish_movements, class_name: "SoraeManager::FishMovement"
+    has_many :reward_rules, class_name: "SoraeManager::RewardRule"
+    has_many :reward_claims, class_name: "SoraeManager::RewardClaim"
     has_many :events, class_name: "SoraeManager::Event"
   end
 end

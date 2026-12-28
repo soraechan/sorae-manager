@@ -117,9 +117,10 @@ module ::SoraeManager
         gift_counts = @p.events.where(operation: "grant_visit_reward")
           .where("details ->> 'kind' = 'gift' AND details ->> 'visit_id' IN (?)", ids.map(&:to_s))
           .group(Arel.sql("details ->> 'visit_id'")).count
+        managed_gifts = @p.reward_claims.where(visit_id: ids,voided_at: nil).where.not(gift_delivered_at: nil).group(:visit_id).sum(:quantity)
         visits.each do |v|
           amount, credit = sums.fetch(v[:id], [0, 0])
-          v[:visit_reward_summary] = { total: amount, offset: credit, cash: amount - credit, gift_count: gift_counts.fetch(v[:id].to_s, 0) }
+          v[:visit_reward_summary] = { total: amount, offset: credit, cash: amount - credit, gift_count: gift_counts.fetch(v[:id].to_s, 0)+managed_gifts.fetch(v[:id],0) }
         end
       end
       debts = @p.visits.where(status: "released").order(closed_at: :desc, id: :desc)
