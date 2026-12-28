@@ -638,6 +638,37 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     expect(response.status).to eq(403)
   end
 
+  it "exposes 0441 settings for owners and persists toggle/order without granting staff settings access" do
+    sign_in(owner)
+    pond = pond_for(owner,"settings-v0441")
+    p = activate(pond)
+    extension = response.parsed_body.fetch("extension")
+    expect(extension).to include("release"=>"0.4.4.1","owner"=>true,"members"=>[])
+    expect(extension.fetch("enabled").keys.sort).to eq(SoraeManager::ModulePolicy::DEFAULTS.keys.sort)
+    expect(extension.fetch("nav")).to eq(SoraeManager::ModulePolicy::NAV)
+    expect(extension.fetch("quick")).to eq(SoraeManager::ModulePolicy::QUICK)
+    expect(success(p,"save_modules",{module: "inventory",enabled: true}).dig("extension","enabled","inventory")).to eq(true)
+    order = extension.fetch("nav").reverse
+    expect(success(p,"order_modules",{group: "nav",order: order}).dig("extension","nav")).to eq(order)
+    get "#{base}/ponds/#{pond.id}.json"
+    expect(response.parsed_body.dig("extension","nav")).to eq(order)
+    expect(response.parsed_body.dig("extension","enabled","inventory")).to eq(true)
+    success(p,"save_member",{username: viewer.username,permissions: ["full_read","record_catch"]})
+    member = p.members.first
+    expect(response.parsed_body.dig("extension","members",0,"username")).to eq(viewer.username)
+    sign_in(viewer)
+    get "#{base}/ponds/#{pond.id}.json"
+    expect(response.status).to eq(200)
+    expect(response.parsed_body.fetch("extension")).to include("owner"=>false,"members"=>[],"staff_actions"=>[])
+    %w[save_modules order_modules save_member remove_member configure].each do |op|
+      command(p,op,{})
+      expect(response.status).to eq(403)
+    end
+    sign_in(owner)
+    success(p,"remove_member",{member_id: member.id})
+    expect(response.parsed_body.dig("extension","members")).to be_empty
+  end
+
   it "snapshots flip rates and offsets only real outstanding debt without new cash income" do
     sign_in(owner)
     p = activate(pond_for(owner,"flip-v044"))

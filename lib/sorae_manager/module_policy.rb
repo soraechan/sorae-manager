@@ -76,6 +76,7 @@ module ::SoraeManager
 
     def self.check_staff!(p, actor, op, data)
       return if owner?(p,actor)
+      raise Discourse::InvalidAccess if OWNER_ONLY.include?(op)
       perms = permissions(p,actor)
       raise Discourse::InvalidAccess unless STAFF_ACTIONS.include?(op) && perms.include?(op) && (perms.include?("full_read") || LIMITED.include?(op))
       # Manager delegation must never implicitly delegate Live control.

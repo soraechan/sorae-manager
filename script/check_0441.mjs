@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import {money,localDate,stamp,clock,duration,seatRows,activeCatalog,formField as field,makeRequest} from "../assets/javascripts/discourse/lib/manager-format.js";
+const source=fs.readFileSync(new URL("../assets/javascripts/discourse/components/sorae-manager.gjs",import.meta.url),"utf8");
+const branch=source.split("{{else if this.showSettings}}")[1].split("{{else}}\n            <section class=\"sm-panel\"><h2>Giải đấu")[0];
+assert.ok(branch.includes("v0.4.4.1 Beta"));
+assert.ok(branch.includes("{{#if this.settingsReady}}"));
+for(const binding of ["this.moduleRows","this.toggleModule","this.navOrder","this.quickOrder","this.orderItem","this.resetOrder","this.members","this.revokeMember",'this.openForm "save_member"','this.openForm "configure"','this.openForm "save_plan"']) assert.ok(branch.includes(binding),binding);
+assert.ok(branch.includes('aria-pressed={{r.enabled}}'));
+assert.ok(branch.includes("Thiết lập mở rộng chưa sẵn sàng"));
+const js=source.replace(/^import .*;\s*$/gm,"").replace(/<template>[\s\S]*<\/template>/,"").replace(/@(tracked|action)\s+/g,"").replace("export default class","return class");
+class Component{constructor(args){this.args=args;}willDestroy(){}}
+const calls=[];
+const ajax=async(url,opts)=>{calls.push([url,opts]);return {};};
+const Manager=new Function("Component","money","localDate","stamp","clock","duration","seatRows","activeCatalog","field","makeRequest","ajax",js)(Component,money,localDate,stamp,clock,duration,seatRows,activeCatalog,field,makeRequest,ajax);
+globalThis.window={confirm:()=>true,matchMedia:()=>({matches:false})};
+globalThis.requestAnimationFrame=()=>0;
+globalThis.document={hidden:false};
+const m=new Manager({model:{ponds:[]}});
+try{
+  m.pondId="1";m.tab="settings";
+  m.data={pond:{id:1},profile:{seat_count:4,revision:7},visits:[],bookings:[],customers:[],plans:[],live_events:[]};
+  assert.equal(m.settingsReady,false);
+  const enabled=Object.fromEntries(m.moduleRows.map(r=>[r.key,r.enabled]));
+  assert.equal(Object.keys(enabled).length,20);
+  for(const key of ["inventory","flip","ring","overview"])assert.equal(enabled[key],false);
+  for(const key of ["services","booking","catch","fish","debt"])assert.equal(enabled[key],true);
+  const extension={release:"0.4.4.1",owner:true,enabled,nav:m.navOrder.map(r=>r.id),quick:m.quickOrder.map(r=>r.id),members:[],staff_actions:["record_catch","pay"]};
+  m.data={...m.data,extension};
+  assert.equal(m.settingsReady,true); assert.equal(m.showSettings,true);assert.equal(m.navOrder.length,10);assert.equal(m.quickOrder.length,14);
+  assert.ok(!m.nav.some(t=>t.value==="inventory"));
+  // Use the real request builder and command dispatch, mock only the network send.
+  m.sendPending=async()=>{};
+  m.toggleModule(m.moduleRows.find(r=>r.key==="inventory"));
+  assert.equal(m.pending.operation,"save_modules");
+  assert.deepEqual(JSON.parse(m.pending.payload),{module:"inventory",enabled:true});
+  assert.equal(m.pending.revision,7);
+  m.pending=null; m.data={...m.data,extension:{...extension,enabled:{...enabled,inventory:true}}};
+  assert.ok(m.nav.some(t=>t.value==="inventory"));
+  m.orderItem("nav","inventory",-1);
+  assert.equal(m.pending.operation,"order_modules");
+  assert.equal(JSON.parse(m.pending.payload).order[8],"inventory");
+  m.pending=null; m.orderItem("quick","pay",-1);
+  assert.equal(JSON.parse(m.pending.payload).order[5],"pay");
+  m.pending=null; m.resetOrder("nav");assert.deepEqual(JSON.parse(m.pending.payload).order,extension.nav);
+  m.pending=null; m.openForm("save_member");
+  assert.equal(m.form.op,"save_member");
+  assert.ok(m.fields.some(r=>r.name==="perm_full_read"));
+  m.changeField("username",{target:{type:"text",value:"canthu"}});
+  m.changeField("perm_record_catch",{target:{type:"checkbox",checked:true}});
+  await m.save({preventDefault(){}});
+  assert.equal(m.pending.operation,"save_member");
+  assert.deepEqual(JSON.parse(m.pending.payload),{username:"canthu",permissions:["record_catch"]});
+  m.pending=null;m.reset();
+  const member={id:23,username:"canthu",permissions:["record_catch"]};
+  m.data={...m.data,extension:{...extension,members:[member]}};
+  m.openForm("save_member",member);assert.equal(m.draft.member_id,23);assert.equal(m.draft.perm_record_catch,true);m.reset();
+  m.revokeMember(member);assert.deepEqual(JSON.parse(m.pending.payload),{member_id:23});m.pending=null;
+  m.data={...m.data,extension:{...extension,members:Array.from({length:10},(_,i)=>({...member,id:i+1}))}};
+  assert.equal(m.memberAddBlocked,true);m.openForm("save_member");assert.equal(m.form,null);
+  m.openForm("save_member",member);assert.equal(m.form.op,"save_member");m.reset();
+  for(const bad of [{...extension,owner:false},{...extension,release:"0.4.4"},{...extension,owner:undefined},{}]){
+    m.data={...m.data,extension:bad};
+    assert.equal(m.settingsReady,false);
+    m.toggleModule({key:"inventory",enabled:false});m.resetOrder("nav");m.openForm("save_member");
+    assert.equal(m.pending,null);assert.equal(m.form,null);
+    if(bad.owner===false)assert.ok(!m.nav.some(t=>t.value==="settings"));
+  }
+  m.data={...m.data,extension,profile:{...m.profile,archived_at:"2026-12-28"}};
+  assert.equal(m.settingsLocked,true);m.toggleModule({key:"inventory",enabled:false});assert.equal(m.pending,null);
+  console.log("PASS 0441: real settings template bindings; owner/old API/limited staff/archive guards; 20 defaults; navigation; toggle, order, reset, invite, edit, revoke, max 10; actual request serialization (mock network and no Ember runtime).");
+} finally {m.willDestroy();}

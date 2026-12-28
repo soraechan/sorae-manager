@@ -64,7 +64,7 @@ module ::SoraeManager
       claim_visits = @p.visits.where(id: (open_claims+claims).map(&:visit_id)).index_by(&:id)
       due_by_visit = claim_visits.transform_values { |v| v.balance }
       today = Presenter.new(@p).today
-      { owner: owner, permissions: owner ? [] : ModulePolicy.permissions(@p,actor), enabled: enabled,
+      { release: "0.4.4.1", owner: owner, permissions: owner ? [] : ModulePolicy.permissions(@p,actor), enabled: enabled,
         nav: ModulePolicy.order(@p,"nav",ModulePolicy::NAV),quick: ModulePolicy.order(@p,"quick",ModulePolicy::QUICK),
         members: members.map { |r| r.slice(:id,:user_id,:permissions).merge(username: usernames[r.user_id]) },
         staff_actions: owner ? ModulePolicy::STAFF_ACTIONS : [],
@@ -85,7 +85,7 @@ module ::SoraeManager
         profile: @p.slice(:id,:seat_count,:warning_minutes,:revision,:archived_at),
         now: Time.current.iso8601, staff_limited: true,
         visits: @p.visits.where(status: "open").where.not(id: TournamentVisit.where(visit_id: @p.visits.select(:id)).select(:visit_id)).order(:seat).map { |v| v.slice(:id,:seat,:started_at,:ends_at) },
-        bookings: [], extension: { owner: false,permissions: perms,enabled: ModulePolicy.settings(@p),
+        bookings: [], extension: { release: "0.4.4.1", owner: false,permissions: perms,enabled: ModulePolicy.settings(@p),
           types: @p.fish_types.where(inventory_ready: true).order(:name).map { |f| f.slice(:id,:name,:tracking_unit,:inventory_ready) } } }
     end
   end
