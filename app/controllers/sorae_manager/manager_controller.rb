@@ -27,7 +27,7 @@ module ::SoraeManager
 
     def index
       return render("default/empty") unless request.format.json? || request.xhr?
-      render json: { ponds: pond_rows }
+      render json: { ponds: pond_rows, user_id: current_user.id }
     end
 
     def show

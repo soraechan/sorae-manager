@@ -1,0 +1,48 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import {money,localDate,stamp,clock,duration,seatRows,activeCatalog,formField as field,makeRequest} from "../assets/javascripts/discourse/lib/manager-format.js";
+const source=fs.readFileSync(new URL("../assets/javascripts/discourse/components/sorae-manager.gjs",import.meta.url),"utf8");
+const js=source.replace(/^import .*;\s*$/gm,"").replace(/<template>[\s\S]*<\/template>/,"").replace(/@(tracked|action)\s+/g,"").replace("export default class","return class");
+class Component{constructor(args){this.args=args;}willDestroy(){}}
+const Manager=new Function("Component","money","localDate","stamp","clock","duration","seatRows","activeCatalog","field","makeRequest","ajax",js)(Component,money,localDate,stamp,clock,duration,seatRows,activeCatalog,field,makeRequest,async()=>({}));
+globalThis.window={confirm:()=>true,matchMedia:()=>({matches:false})};
+globalThis.requestAnimationFrame=()=>0;globalThis.document={hidden:false};
+const m=new Manager({model:{ponds:[],user_id:15}});
+try {
+ const enabled=Object.fromEntries(m.moduleRows.map(r=>[r.key,r.enabled]));
+ const ext={release:"0.4.6",owner:true,enabled,nav:m.navOrder.map(r=>r.id),quick:m.quickOrder.map(r=>r.id),members:[],hidden_nav:[],hidden_quick:[],overview_mode:"auto"};
+ m.pondId="1";m.data={pond:{id:1},profile:{seat_count:5,revision:9},visits:[],bookings:[],customers:[],categories:[{id:1,name:"Nước uống",active:true}],products:[{id:5,category_id:1,name:"Sting",price:15000,active:true}],plans:[],live_events:[],extension:ext};
+ m.sendPending=async()=>{};
+ assert.equal(m.settingsReady,true);
+ assert.deepEqual(m.navOrder.map(r=>r.index),[1,2,3,4,5,6,7,8,9,10]);
+ assert.ok(m.navOrder.find(r=>r.id==="seats").visibilityDisabled);
+ m.toggleLayout(m.navOrder.find(r=>r.id==="seats"));assert.equal(m.pending,null);
+ m.toggleLayout(m.navOrder.find(r=>r.id==="services"));assert.equal(m.pending.operation,"save_layout");assert.equal(m.pending.revision,9);
+ assert.deepEqual(JSON.parse(m.pending.payload),{group:"nav",order:ext.nav,hidden:["services"]});
+ m.pending=null;m.data.extension={...ext,hidden_nav:["services","settings","seats"]};
+ assert.ok(!m.nav.some(r=>r.value==="services"));assert.ok(m.nav.some(r=>r.value==="settings"));assert.ok(m.nav.some(r=>r.value==="seats"));
+ assert.ok(!m.layoutPreview.some(r=>r.id==="services"));assert.equal(m.moduleOn("services"),true);
+ m.showAllLayout();assert.deepEqual(JSON.parse(m.pending.payload).hidden,[]);m.pending=null;
+ m.switchLayout("quick");assert.equal(m.layoutRows.length,14);assert.ok(m.layoutPreview.every(r=>r.icon&&r.label));
+ m.data.extension={...ext,hidden_quick:["pay","release","history","service"]};
+ assert.ok(m.quickPreview.some(r=>r.id==="pay"));assert.ok(!m.quickPreview.some(r=>r.id==="service"));
+ m.resetLayout();assert.equal(m.pending.operation,"save_layout");assert.deepEqual(JSON.parse(m.pending.payload),{group:"quick",order:ext.quick,hidden:[]});m.pending=null;
+ m.switchLayout("nav");
+ const drag={dataTransfer:{setData(){}},preventDefault(){}};
+ m.beginLayoutDrag(m.navOrder[0],drag);m.dropLayout(m.navOrder[2],drag);
+ assert.equal(m.pending.operation,"order_modules");assert.deepEqual(JSON.parse(m.pending.payload).order.slice(0,3),["services","customers","seats"]);m.pending=null;
+ m.data.extension=ext;m.tab="seats";assert.equal(m.overviewOpen,true);
+ m.tab="customers";assert.equal(m.overviewOpen,false);m.toggleOverview();assert.equal(m.overviewOpen,true);m.overviewOverride=null;
+ m.data.extension={...ext,overview_mode:"always"};assert.equal(m.overviewOpen,true);
+ m.data.extension={...ext,overview_mode:"compact"};assert.equal(m.overviewOpen,false);
+ m.setOverview({target:{value:"auto"}});assert.equal(m.pending.operation,"save_overview_mode");assert.deepEqual(JSON.parse(m.pending.payload),{mode:"auto"});m.pending=null;
+ m.data.extension={...ext,owner:false,permissions:["full_read","pay"],hidden_nav:["services"]};assert.equal(m.settingsReady,false);assert.ok(!m.nav.some(r=>r.value==="settings"||r.value==="services"));assert.deepEqual(m.quickActions.map(r=>r.id),["pay","history"]);m.showAllLayout();assert.equal(m.pending,null);
+ m.data.extension={...ext,enabled:{...enabled,services:false}};assert.ok(!m.navPreview.some(r=>r.id==="services"));assert.ok(!m.quickPreview.some(r=>r.id==="service"));
+ m.data.extension=ext;assert.equal(m.catalog[0].count,1);assert.equal(m.catalog[0].icon,"🥤");assert.equal(m.catalog[0].products[0].icon,"🥤");
+ const storage=new Map();window.localStorage={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+ m.rememberPond(2);assert.equal(m.recentPond(),"2");assert.equal(storage.get("sorae-manager:recent-pond:15"),"2");m.rememberPond(null);assert.equal(m.recentPond(),null);
+ const embedded=Object.create(m);Object.defineProperty(embedded,"args",{value:{embedded:true}});embedded.data={...m.data,extension:{...ext,enabled:{...enabled,flip:true,ring:true},hidden_quick:["service"]}};
+ assert.ok(embedded.quickActions.some(r=>r.id==="report"&&r.icon));assert.ok(!embedded.quickActions.some(r=>["service","flip","ring"].includes(r.id)));
+ for(const binding of ["this.toggleLayout","this.dropLayout","this.showAllLayout","this.toggleOverview","this.choosePond","sm-customer-actions","sm-nav-v046"])assert.ok(source.includes(binding),binding);
+ console.log("PASS 046: core visibility, shared projection, module independence, API dispatch + revision, drag reorder, group reset, preview, overview modes, role guards, catalog icons, per-user pond storage, embedded action parity.");
+} finally {m.willDestroy();}

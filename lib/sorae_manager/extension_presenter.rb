@@ -87,8 +87,9 @@ module ::SoraeManager
       claim_visits = @p.visits.where(id: (open_claims+claims).map(&:visit_id)).index_by(&:id)
       due_by_visit = claim_visits.transform_values { |v| v.balance }
       today = Presenter.new(@p).today
-      { release: "0.4.5", owner: owner, permissions: owner ? [] : ModulePolicy.permissions(@p,actor), enabled: enabled,
+      { release: "0.4.6", owner: owner, permissions: owner ? [] : ModulePolicy.permissions(@p,actor), enabled: enabled,
         nav: ModulePolicy.order(@p,"nav",ModulePolicy::NAV),quick: ModulePolicy.order(@p,"quick",ModulePolicy::QUICK),
+        hidden_nav: ModulePolicy.hidden_nav(@p), overview_mode: ModulePolicy.overview_mode(@p),
         hidden_quick: ModulePolicy.hidden_quick(@p),
         levels: owner ? ModulePolicy.levels : {},
         members: members.map { |r| r.slice(:id,:user_id,:permissions).merge(username: usernames[r.user_id],level:ModulePolicy.level_for(r.permissions)) },
@@ -114,8 +115,9 @@ module ::SoraeManager
         now: Time.current.iso8601, staff_limited: true,
         visits: visits.map { |v| cash ? Presenter.new(@p).visit_row(v).slice(:id,:seat,:started_at,:ends_at,:balance,:subtotal,:paid_amount,:award_credit,:deposit_credit,:fish_credit,:debt_waiver,:discount,:status,:fish_count) : v.slice(:id,:seat,:started_at,:ends_at) },
         operational_staff: operational, cash_staff: cash,
-        bookings: [], extension: { release: "0.4.5", owner: false,permissions: perms,enabled: ModulePolicy.settings(@p),
-          hidden_quick: ModulePolicy.hidden_quick(@p), quick:ModulePolicy.order(@p,"quick",ModulePolicy::QUICK),
+        bookings: [], extension: { release: "0.4.6", owner: false,permissions: perms,enabled: ModulePolicy.settings(@p),
+          hidden_nav: ModulePolicy.hidden_nav(@p), overview_mode: ModulePolicy.overview_mode(@p),
+        hidden_quick: ModulePolicy.hidden_quick(@p), quick:ModulePolicy.order(@p,"quick",ModulePolicy::QUICK),
           types: @p.fish_types.where(catalog_active:true).order(:name).map { |f| f.slice(:id,:name,:tracking_unit,:inventory_ready,:catalog_active,:catalog_group) } } }
       if operational
         data.merge!(bookings: @p.bookings.where(status:"reserved",ends_at:nil,tournament_id:nil).map { |b| b.slice(:id,:seat,:arrival_at) }, plans: Presenter.new(@p).plan_rows, customers: [],

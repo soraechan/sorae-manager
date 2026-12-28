@@ -11,6 +11,7 @@ module ::SoraeManager
     }.freeze
     NAV = %w[seats services customers reports finance settings live fish business inventory].freeze
     QUICK = %w[report weigh service extend move edit pay release buy sell history reward flip ring].freeze
+    NAV_CORE = %w[seats settings].freeze
     QUICK_CORE = %w[pay release history].freeze
     STAFF_LEVELS = {
       "1"=>{label: "Báo cá", permissions: %w[record_catch managed_catch]},
@@ -25,6 +26,13 @@ module ::SoraeManager
     def self.level_for(perms)
       levels.find { |_,r| r[:permissions].sort == perms.sort }&.first || "custom"
     end
+    def self.hidden_nav(p)
+      Array((p.module_settings || {})["hidden_nav"]) & (NAV - NAV_CORE)
+    end
+    def self.overview_mode(p)
+      mode = (p.module_settings || {})["overview_mode"]
+      %w[auto always compact].include?(mode) ? mode : "auto"
+    end
     def self.hidden_quick(p)
       Array((p.module_settings || {})["hidden_quick"]) & (QUICK - QUICK_CORE)
     end
@@ -37,7 +45,7 @@ module ::SoraeManager
       "link_tournament"=>"live", "link_history"=>"live", "save_program_finance"=>"live",
       "inventory_type"=>"inventory", "inventory_reconcile"=>"inventory", "inventory_stock"=>"inventory"
     }.freeze
-    OWNER_ONLY = %w[configure rename_pond archive_pond restore_pond save_modules order_modules save_quick_visibility save_fish_catalog save_plan_group order_plan save_member remove_member
+    OWNER_ONLY = %w[configure rename_pond archive_pond restore_pond save_modules order_modules save_layout save_overview_mode save_quick_visibility save_fish_catalog save_plan_group order_plan save_member remove_member
       save_reward_rule inventory_type inventory_reconcile save_plan save_category save_product save_fish_type
       link_tournament link_history save_program_finance].freeze
     STAFF_ACTIONS = %w[book book_calendar move_booking cancel_booking receive extend edit_session edit_guest add_service add_services

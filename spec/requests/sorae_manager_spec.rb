@@ -802,4 +802,44 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     expect(p.reward_claims.count).to eq(1)
   end
 
+  it "persists visible layout separately from business switches and protects both sets of core actions" do
+    sign_in(owner)
+    p=activate(pond_for(owner,"layout-046"))
+    other=activate(pond_for(owner,"layout-046-other"))
+    nav=SoraeManager::ModulePolicy::NAV
+    quick=SoraeManager::ModulePolicy::QUICK
+    data=success(p,"save_layout",{group:"nav",order:nav.reverse,hidden:["services"]})
+    expect(data.dig("extension","release")).to eq("0.4.6")
+    expect(data.dig("extension","nav")).to eq(nav.reverse)
+    expect(data.dig("extension","hidden_nav")).to eq(["services"])
+    expect(data.dig("extension","enabled","services")).to eq(true)
+    expect(SoraeManager::ModulePolicy.hidden_nav(other.reload)).to eq([])
+    command(p,"save_layout",{group:"nav",order:nav,hidden:["settings"]})
+    expect(response.status).to eq(422)
+    command(p,"save_layout",{group:"quick",order:quick,hidden:["pay"]})
+    expect(response.status).to eq(422)
+    command(p,"save_layout",{group:"quick",order:quick+["pay"],hidden:[]})
+    expect(response.status).to eq(422)
+    success(p,"save_layout",{group:"quick",order:quick,hidden:["service"]})
+    success(p,"save_overview_mode",{mode:"compact"})
+    command(p,"save_overview_mode",{mode:"invalid"})
+    expect(response.status).to eq(422)
+    success(p,"save_member",{username:viewer.username,permissions:SoraeManager::ModulePolicy.levels["1"][:permissions]})
+    sign_in(viewer)
+    get "#{base}/list.json"
+    expect(response.parsed_body["user_id"]).to eq(viewer.id)
+    get "#{base}/ponds/#{p.pond_id}.json"
+    expect(response.parsed_body.dig("extension","hidden_nav")).to eq(["services"])
+    expect(response.parsed_body.dig("extension","hidden_quick")).to eq(["service"])
+    expect(response.parsed_body.dig("extension","overview_mode")).to eq("compact")
+    expect(response.parsed_body["staff_limited"]).to eq(true)
+    command(p,"save_layout",{group:"nav",order:nav,hidden:[]})
+    expect(response.status).to eq(403)
+    command(p,"save_overview_mode",{mode:"always"})
+    expect(response.status).to eq(403)
+    sign_in(owner)
+    success(p,"save_layout",{group:"nav",order:nav,hidden:[]})
+    expect(SoraeManager::ModulePolicy.hidden_nav(p.reload)).to eq([])
+    expect(SoraeManager::ModulePolicy.order(p,"nav",nav)).to eq(nav)
+  end
 end

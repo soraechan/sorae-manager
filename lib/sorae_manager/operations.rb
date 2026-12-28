@@ -23,7 +23,7 @@ module ::SoraeManager
       checkout pay release link_tournament link_history cancel_visit add_expense void_expense save_program_finance add_income void_income
       rename_pond archive_pond restore_pond batch_release release_unpaid batch_pay close_day customer_debt_pay customer_debt_adjust
       save_fish_type fish_document fish_settlement book_calendar grant_visit_reward
-      save_modules order_modules save_quick_visibility save_fish_catalog save_plan_group order_plan save_member remove_member inventory_type inventory_reconcile inventory_stock
+      save_modules order_modules save_layout save_overview_mode save_quick_visibility save_fish_catalog save_plan_group order_plan save_member remove_member inventory_type inventory_reconcile inventory_stock
       managed_catch resolve_fish void_managed_catch save_reward_rule claim_reward settle_reward void_reward].freeze
 
     def initialize(profile, actor, payload)

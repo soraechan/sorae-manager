@@ -27,6 +27,29 @@ module ::SoraeManager
       { module: key, before: current[key], enabled: enabled }
     end
 
+    # Layout visibility is independent of module activation and permission checks.
+    def save_layout
+      group = str("group", 20, required: true)
+      allowed, core = { "nav"=>[ModulePolicy::NAV, ModulePolicy::NAV_CORE],
+        "quick"=>[ModulePolicy::QUICK, ModulePolicy::QUICK_CORE] }[group]
+      check!(allowed, "Nhóm hiển thị không hợp lệ.")
+      order, hidden = @data.values_at("order", "hidden")
+      check!(order.is_a?(Array) && order.all? { |x| x.is_a?(String) } && order.sort == allowed.sort, "Thứ tự không hợp lệ.")
+      check!(hidden.is_a?(Array) && hidden.all? { |x| x.is_a?(String) } && hidden.uniq == hidden && (hidden - (allowed - core)).empty?, "Không thể ẩn mục bắt buộc hoặc mục không hợp lệ.")
+      config = @p.module_settings
+      before = { order: ModulePolicy.order(@p,group,allowed), hidden: group == "nav" ? ModulePolicy.hidden_nav(@p) : ModulePolicy.hidden_quick(@p) }
+      @p.update!(module_settings: config.merge(group=>order, "hidden_#{group}"=>hidden))
+      { group: group, before: before, after: { order: order, hidden: hidden } }
+    end
+
+    def save_overview_mode
+      mode = str("mode", 12, required: true)
+      check!(%w[auto always compact].include?(mode), "Chế độ tổng quan không hợp lệ.")
+      before = ModulePolicy.overview_mode(@p)
+      @p.update!(module_settings: @p.module_settings.merge("overview_mode"=>mode))
+      { before: before, after: mode }
+    end
+
     def save_quick_visibility
       key = str("key", 20, required: true)
       check!((ModulePolicy::QUICK - ModulePolicy::QUICK_CORE).include?(key), "Nút này không thể ẩn.")
