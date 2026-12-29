@@ -10,7 +10,7 @@ assert '"inventory"=>false, "flip"=>false, "ring"=>false, "overview"=>false' in 
 assert 'row.persisted? || @p.members.count < 10' in ops
 assert 'ModulePolicy.check_staff!(p,current_user,operation,payload)' in ctl
 assert 'return ExtensionPresenter.new(p).limited(current_user) unless ModulePolicy.full_read?' in ctl
-assert ctl.count('raise Discourse::InvalidAccess unless ModulePolicy.full_read?')==11
+assert ctl.count('raise Discourse::InvalidAccess unless ModulePolicy.full_read?')==12
 assert 'amount<=v.balance' in ops and 'credit: claim.credit+credit,paid: claim.paid+paid' in ops
 assert 'sm043:rung:sm044:' in ops and 'sm043:rung:sm044:' in read("lib/sorae_manager/operations.rb")
 assert 'reward_snapshot' in migration and 'snapshot["amount"]*qty' in ops

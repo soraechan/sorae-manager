@@ -1,3 +1,9 @@
+# SORAE MANAGER v0.4.8 Beta
+
+**Hướng dẫn hiện hành:** [NANG_CAP_0.4.8.md](NANG_CAP_0.4.8.md). Bản vá trên v0.4.7; các mục dưới là lịch sử.
+
+---
+
 # SORAE MANAGER v0.4.7 Beta
 
 **Hướng dẫn hiện hành:** [NANG_CAP_0.4.7.md](NANG_CAP_0.4.7.md). Bản vá trên v0.4.6; các mục dưới là lịch sử.

@@ -15,10 +15,10 @@ module ::SoraeManager
       return nil if amount.zero?
       check!(amount.between?(1, MAX_DOC), "Số tiền mỗi giao dịch tối đa 1 tỷ đồng.")
       if direction == "in"
-        @p.incomes.create!(name: name, category: "other", amount: amount, payment_method: method,
+        @p.incomes.create!(actor_id: @actor.id, name: name, category: "other", amount: amount, payment_method: method,
           reference: ref, tournament_id: tournament_id, received_at: Time.current, note: note)
       else
-        @p.expenses.create!(name: name, category: ref.start_with?("sm041:fish:") ? "fish" : "other", amount: amount, payment_method: method,
+        @p.expenses.create!(actor_id: @actor.id, name: name, category: ref.start_with?("sm041:fish:") ? "fish" : "other", amount: amount, payment_method: method,
           reference: ref, tournament_id: tournament_id, visit_id: visit_id, spent_at: Time.current, note: note)
       end
     end

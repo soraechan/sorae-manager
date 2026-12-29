@@ -14,7 +14,7 @@ module ::SoraeManager
       @events ||= begin
         scope = @p.events
         id = @v.id
-        patterns = [{ visit_id: id }, { allocations: [{ visit_id: id }] },
+        patterns = [{ visit_id: id }, { previous_visit_id: id }, { allocations: [{ visit_id: id }] },
                     { released: [{ visit_id: id }] }, { allocations: [{ type: "visit", id: id }] },
                     { debt_allocations: [{ type: "visit", id: id }] }]
         expense_ids = @p.expenses.where(visit_id: id).pluck(:id)
@@ -41,12 +41,15 @@ module ::SoraeManager
 
     def reward_data
       active = rewards.reject(&:voided_at)
-      { total: active.sum(&:amount), offset: active.sum(&:credit_amount), cash: active.sum(&:cash_amount),
+      claims = @p.reward_claims.where(visit_id:@v.id,voided_at:nil).to_a
+      pending = claims.sum(&:balance)
+      { pending:pending,total: active.sum(&:amount)+pending, offset: active.sum(&:credit_amount), cash: active.sum(&:cash_amount),
         gift_count: gifts.length + managed_gifts.sum(&:quantity),
         entries: rewards.map { |r| { id: "expense-#{r.id}", name: r.name, amount: r.amount, offset: r.credit_amount,
-          cash: r.cash_amount, method: r.payment_method, at: r.spent_at, note: r.note, voided: r.voided_at.present? } } +
+          cash: r.cash_amount, method: r.payment_method, at: r.spent_at, note: r.note, image_ids:r.image_ids, voided: r.voided_at.present? } } +
           gifts.map { |e| { id: "gift-#{e.id}", name: e.details["name"], at: e.created_at, gift: true } } +
-          managed_gifts.map { |r| { id: "managed-gift-#{r.id}", name: "#{r.quantity} × #{r.gift_name}", at: r.gift_delivered_at, gift: true } } }
+          managed_gifts.map { |r| { id: "managed-gift-#{r.id}", name: "#{r.quantity} × #{r.gift_name}", at: r.gift_delivered_at, gift: true } } +
+          claims.select { |r| r.balance>0 || (r.gift_name.present? && !r.gift_delivered_at) }.map { |r| {id:"pending-#{r.id}",claim_id:r.id,name:r.name,at:r.created_at,amount:r.balance,pending:true,balance:r.balance,gift_name:r.gift_name,giftPending:r.gift_name.present? && !r.gift_delivered_at,visit_due:@v.balance} } }
     end
 
     def call(filter, page)
@@ -94,6 +97,8 @@ module ::SoraeManager
         elsif e.operation == "customer_debt_adjust"
           allocation = Array(d["allocations"]).find { |r| r["type"] == "visit" && r["id"] == @v.id }
           add.call("event-#{e.id}", "payment", "Điều chỉnh công nợ", e.created_at, e.actor_id, d["reason"], amount: allocation&.dig("amount")) if allocation
+        elsif e.operation == "edit_catch"
+          add.call("event-#{e.id}", "fish", "Đính chính báo cá", e.created_at, e.actor_id, d["reason"])
         elsif e.operation == "void_catch"
           add.call("event-#{e.id}", "fish", "Hủy báo cá", e.created_at, e.actor_id, d["reason"])
         elsif e.operation == "void_expense" && rewards.any? { |r| r.id == d["expense_id"] }
@@ -121,7 +126,7 @@ module ::SoraeManager
         end
       end
       @p.reward_claims.where(visit_id:@v.id).each do |r|
-        add.call("claim-#{r.id}","reward",r.kind=="flip" ? "Lật vợt" : "Thưởng khuyên",r.created_at,r.actor_id,[r.name,r.gift_name,"Còn trả #{money.call(r.balance)}"].compact.join(" · "),amount:r.amount,voided:r.voided_at.present?)
+        add.call("claim-#{r.id}","reward",{ "flip" => "Lật vợt", "rung" => "Tặng Rung", "ring" => "Thưởng khuyên" }.fetch(r.kind, "Thưởng khuyên"),r.created_at,r.actor_id,[r.name,r.gift_name,"Còn trả #{money.call(r.balance)}"].compact.join(" · "),amount:r.amount,voided:r.voided_at.present?)
       end
       audit.each do |e|
         if %w[resolve_fish void_managed_catch].include?(e.operation)

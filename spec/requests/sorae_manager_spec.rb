@@ -809,7 +809,7 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     nav=SoraeManager::ModulePolicy::NAV
     quick=SoraeManager::ModulePolicy::QUICK
     data=success(p,"save_layout",{group:"nav",order:nav.reverse,hidden:["services"]})
-    expect(data.dig("extension","release")).to eq("0.4.7")
+    expect(data.dig("extension","release")).to eq("0.4.8")
     expect(data.dig("extension","nav")).to eq(nav.reverse)
     expect(data.dig("extension","hidden_nav")).to eq(["services"])
     expect(data.dig("extension","enabled","services")).to eq(true)
@@ -891,6 +891,86 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     expect(response.parsed_body["visits"].map { |v| v["id"] }).to match_array(p.visits.pluck(:id))
     sign_in(other_owner)
     get "#{base}/ponds/#{p.pond_id}/seats/1/history.json"
+    expect(response.status).not_to eq(200)
+  end
+
+  it "v048 corrects a historical catch in place and denies a limited account" do
+    sign_in(owner)
+    p=activate(pond_for(owner,"edit-048"))
+    catalog(p)
+    success(p,"save_fish_catalog",{name:"Cá chép",catalog_group:"carp",unit:"gram",active:true})
+    f=p.fish_types.first
+    success(p,"receive",{seat:1,plan_id:p.plans.first.id,guest_name:"Anh A"})
+    v=p.visits.first
+    success(p,"record_catch",{visit_id:v.id,fish_type_id:f.id,quantity:1})
+    c=v.catches.first
+    at=c.occurred_at.in_time_zone("Asia/Ho_Chi_Minh").strftime("%Y-%m-%dT%H:%M")
+    success(p,"release_unpaid",{visit_id:v.id,confirm_unpaid:true})
+    success(p,"receive",{seat:1,plan_id:p.plans.first.id,guest_name:"Anh B"})
+    payload={catch_id:c.id,seat:1,fish_type_id:f.id,quantity:2,occurred_at:at,reason:"Nhập thiếu"}
+    data=success(p,"edit_catch",payload)
+    expect(c.reload.visit_id).to eq(v.id)
+    expect(c.quantity).to eq(2)
+    expect(v.catches.count).to eq(1)
+    expect(data.dig("extension","daily_log","rows").find { |r| r["id"]==c.id }["guest"]).to eq("Anh A")
+    expect(p.events.last.details.dig("before","quantity")).to eq(1)
+    expect(p.events.last.details.dig("after","quantity")).to eq(2)
+    success(p,"save_member",{username:viewer.username,permissions:SoraeManager::ModulePolicy.levels["1"][:permissions]})
+    sign_in(viewer)
+    command(p,"edit_catch",payload.merge(quantity:3))
+    expect(response.status).to eq(403)
+    expect(c.reload.quantity).to eq(2)
+  end
+
+  it "v048 only books actual payout of outstanding everyday reward, including after the visit closes" do
+    sign_in(owner)
+    p=activate(pond_for(owner,"reward-048"))
+    catalog(p)
+    success(p,"receive",{seat:1,plan_id:p.plans.first.id})
+    v=p.visits.first
+    success(p,"grant_visit_reward",{visit_id:v.id,kind:"cash",amount:350000,mode:"offset",payout_method:"later",expected_balance:300000,confirmed:true})
+    claim=p.reward_claims.find_by!(kind:"rung")
+    expect(v.reload.balance).to eq(0)
+    expect(claim.balance).to eq(50000)
+    expect(p.expenses.sum("amount-credit_amount")).to eq(0)
+    success(p,"release",{visit_id:v.id})
+    key=SecureRandom.uuid
+    rev=p.reload.revision
+    payload={claim_id:claim.id,amount:50000,method:"cash",confirmed:true}
+    success(p,"settle_reward",payload,key:key,revision:rev)
+    success(p,"settle_reward",payload,key:key,revision:rev)
+    expect(claim.reload.balance).to eq(0)
+    expect(p.expenses.sum("amount-credit_amount")).to eq(50000)
+    expect(p.expenses.pluck(:actor_id).uniq).to eq([owner.id])
+    command(p,"settle_reward",payload)
+    expect(response.status).to eq(422)
+    expect(p.expenses.sum("amount-credit_amount")).to eq(50000)
+  end
+
+  it "v048 previews applicable prices by species and returns the actual finance actor" do
+    sign_in(owner)
+    p=activate(pond_for(owner,"rates-048"))
+    catalog(p)
+    %w[inventory flip ring].each { |m| success(p,"save_modules",{module:m,enabled:true}) }
+    %w[Trắm Cá].each { |n| success(p,"save_fish_catalog",{name:n,catalog_group:"other",unit:"gram",active:true}) }
+    f=p.fish_types.first
+    other=p.fish_types.last
+    success(p,"save_reward_rule",{kind:"flip",fish_type_id:f.id,name:"Giá A",amount:350000,priority:0,active:true})
+    success(p,"save_reward_rule",{kind:"flip",fish_type_id:other.id,name:"Giá B",amount:500000,priority:0,active:true})
+    success(p,"receive",{seat:1,plan_id:p.plans.first.id})
+    v=p.visits.first
+    get "#{base}/ponds/#{p.pond_id}/reward-options.json", params:{visit_id:v.id,fish_type_id:f.id,kind:"flip"}
+    expect(response.status).to eq(200)
+    expect(response.parsed_body["rules"].map { |r| r["name"] }).to eq(["Giá A"])
+    success(p,"pay",{visit_id:v.id,amount:300000,payment_method:"cash"})
+    success(p,"add_income",{name:"Thu khác",category:"other",amount:25000,payment_method:"cash"})
+    get "#{base}/ponds/#{p.pond_id}/finance.json", params:{actor:owner.id}
+    expect(response.status).to eq(200)
+    expect(response.parsed_body["payments"].first["actor"]).to eq(owner.username)
+    expect(response.parsed_body["incomes"].first["actor"]).to eq(owner.username)
+    expect(response.parsed_body["staff_totals"].find { |r| r["actor_id"]==owner.id }["received"]).to eq(325000)
+    sign_in(other_owner)
+    get "#{base}/ponds/#{p.pond_id}/reward-options.json", params:{visit_id:v.id,fish_type_id:f.id,kind:"flip"}
     expect(response.status).not_to eq(200)
   end
 

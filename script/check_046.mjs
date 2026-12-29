@@ -31,7 +31,7 @@ try {
  const drag={dataTransfer:{setData(){}},preventDefault(){}};
  m.beginLayoutDrag(m.navOrder[0],drag);m.dropLayout(m.navOrder[2],drag);
  assert.equal(m.pending.operation,"order_modules");assert.deepEqual(JSON.parse(m.pending.payload).order.slice(0,3),["services","customers","seats"]);m.pending=null;
- m.data.extension=ext;m.tab="seats";assert.equal(m.overviewOpen,true);
+ m.data.extension=ext;m.tab="seats";assert.equal(m.overviewOpen,false);
  m.tab="customers";assert.equal(m.overviewOpen,false);m.toggleOverview();assert.equal(m.overviewOpen,true);m.overviewOverride=null;
  m.data.extension={...ext,overview_mode:"always"};assert.equal(m.overviewOpen,true);
  m.data.extension={...ext,overview_mode:"compact"};assert.equal(m.overviewOpen,false);

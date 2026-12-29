@@ -19,7 +19,7 @@ module ::SoraeManager
     include ExtensionOperations
     MAX_MONEY = 100_000_000
     ACTIONS = %w[configure save_category save_product save_plan save_customer
-      book move_booking cancel_booking receive extend edit_session edit_guest add_service add_services void_line move record_catch void_catch
+      book move_booking cancel_booking receive extend edit_session edit_guest add_service add_services void_line move record_catch edit_catch void_catch
       checkout pay release link_tournament link_history cancel_visit add_expense void_expense save_program_finance add_income void_income
       rename_pond archive_pond restore_pond batch_release release_unpaid batch_pay close_day customer_debt_pay customer_debt_adjust
       save_fish_type fish_document fish_settlement book_calendar grant_visit_reward
@@ -39,6 +39,29 @@ module ::SoraeManager
       ModulePolicy.check_command!(@p,operation,@data)
       ModulePolicy.check_staff!(@p,@actor,operation,@data)
       send(operation)
+    end
+
+    # Read-only preview using the exact server schedule and historical snapshot.
+    def reward_options
+      v = open_visit
+      check!(!v.tournament_links.exists?, "Lượt có liên kết giải.")
+      kind = str("kind",12,required:true)
+      check!(%w[flip ring].include?(kind) && ModulePolicy.on?(@p,kind) && ModulePolicy.on?(@p,"catch"),"Chức năng chưa bật.")
+      f = item(@p.fish_types.where(catalog_active:true),"fish_type_id")
+      at = managed_time
+      c = optional_id("catch_id") && v.catches.where(voided_at:nil).find(optional_id("catch_id"))
+      check!(!c || c.fish_type_id==f.id || (c.fish_type_id.nil? && c.species.to_s.casecmp?(f.name)), "Cá không khớp loại.")
+      m = c && @p.fish_movements.find_by(catch_id:c.id,kind:"catch")
+      return [] if m && (m.outcome=="void" || (kind=="flip" && (%w[buy_trang buy_lake keep].include?(m.outcome) || @p.reward_claims.where(fish_movement_id:m.id,kind:"flip",voided_at:nil).exists?)))
+      rules = if kind=="ring" && m && m.reward_snapshot.any? { |r| r["kind"]==kind }
+        m.reward_snapshot.select { |r| r["kind"]==kind }
+      else
+        reward_snapshot(f.id,kind=="ring" && c ? (m&.occurred_at || c.occurred_at || c.created_at) : at,[kind])
+      end
+      rules.select do |r|
+        cap = r["limit_count"]
+        !cap || @p.reward_claims.where(reward_rule_id:r["id"],voided_at:nil).sum(:quantity)<cap
+      end
     end
 
     private
@@ -431,6 +454,59 @@ module ::SoraeManager
       { visit_id: v.id, catch_id: r.id, quantity: qty, grams: grams }
     end
 
+    # Correct the canonical report, not a second catch. Resolve historical seats
+    # using immutable visit IDs and actual move events, not today's occupant.
+    def edit_catch
+      c = Catch.where(visit_id:@p.visits.where.not(status:"cancelled").select(:id),voided_at:nil).find(int("catch_id",1,9_000_000_000_000_000))
+      original = c.visit
+      check!(!original.tournament_links.exists?, "Cá có liên kết giải; sửa tại nhật ký giải.")
+      at = managed_time
+      old_at = c.occurred_at || c.created_at
+      at = old_at if at.to_i/60 == old_at.to_i/60
+      n = seat
+      reason = str("reason",250,required:true)
+      unchanged_location = n==(c.reported_seat || original.seat) && at==old_at
+      candidates = unchanged_location ? [original] : @p.visits.where.not(status:"cancelled").where("started_at <= ? AND (closed_at IS NULL OR closed_at >= ?)",at,at).to_a.select do |v|
+        move = @p.events.where(operation:"move").where("details @> ?::jsonb",{visit_id:v.id}.to_json).where("created_at <= ?",at).order(created_at: :desc,id: :desc).first
+        (move ? move.details["to"] : v.initial_seat || v.seat).to_i == n
+      end
+      # Unchanged legacy location stays bound to its original visit.
+      check!(candidates.length==1, "Không xác định duy nhất lượt câu tại ô và giờ này. Kiểm tra ngày/giờ.")
+      v = candidates.first
+      check!(!v.tournament_links.exists?, "Không chuyển báo cá vào lượt có liên kết giải.")
+      id = optional_id("fish_type_id")
+      f = id && @p.fish_types.find(id)
+      check!(!f || f.catalog_active? || f.id==c.fish_type_id,"Loại cá đã ngừng dùng.")
+      qty = int("quantity",1,1000)
+      grams = @data["grams"].blank? ? nil : int("grams",1,1_000_000)
+      m = @p.fish_movements.find_by(catch_id:c.id,kind:"catch")
+      check!(grams.nil? || qty==1 || (m && f&.tracking_unit=="head"),"Cân từng con hoặc báo số lượng không cân.")
+      same = v.id==original.id && n==(c.reported_seat || original.seat) && at.to_i/60==(c.occurred_at || c.created_at).to_i/60 && id==c.fish_type_id && qty==c.quantity && grams==(m&.weight_grams || c.grams) && (f ? f.name : str("species",80))==c.species
+      if m
+        safe = %w[pending reported release].include?(m.outcome) && m.lake_delta.zero? && m.trang_delta.zero? && !@p.fish_movements.where(kind:%w[resolve void_catch],source_id:m.id).exists? && !@p.reward_claims.where(fish_movement_id:m.id).exists?
+        check!(same || (safe && f && (m.outcome=="reported" || f.inventory_ready?)), "Cá đã liên kết tồn / thưởng hoặc đã xử lý. Chỉ sửa ghi chú; điều chỉnh nghiệp vụ liên quan trước.")
+        if !same && f.inventory_ready?
+          baseline = @p.fish_movements.where(fish_type_id:f.id,kind:"reconcile").minimum(:occurred_at)
+          check!(!baseline || at>=baseline.change(sec:0), "Giờ sửa trước tồn đầu kỳ.")
+        end
+      elsif f && ModulePolicy.on?(@p,"inventory") && f.inventory_ready? && !same
+        check!(false,"Loại cá đang theo dõi tồn: dùng nghiệp vụ quản lý cá để tránh thiếu biến động tồn.")
+      end
+      fields = %w[visit_id reported_seat reported_guest fish_type_id species quantity grams occurred_at note]
+      before = c.attributes.slice(*fields)
+      movement_before = m&.attributes&.slice("fish_type_id","visit_id","unit","units","weight_grams","occurred_at","outcome")
+      c.update!(visit_id:v.id,reported_seat:n,reported_guest:v.guest_name,fish_type_id:id,species:f ? f.name : str("species",80),quantity:qty,grams:qty==1 ? grams : nil,occurred_at:at,note:str("note",500))
+      if m
+        updates = {note:c.note}
+        unless same
+          unit = f.tracking_unit || "gram"
+          updates.merge!(fish_type_id:f.id,visit_id:v.id,occurred_at:at,unit:unit,units:unit=="head" ? qty : grams,weight_grams:grams,outcome:m.outcome=="reported" && f.inventory_ready? ? "pending" : m.outcome,reward_snapshot:reward_snapshot(f.id,at,["ring"]))
+        end
+        m.update!(updates)
+      end
+      {visit_id:v.id,previous_visit_id:original.id,catch_id:c.id,seat:n,guest:v.guest_name,reason:reason,before:before,after:c.attributes.slice(*fields),movement_before:movement_before,movement_after:m&.attributes&.slice("fish_type_id","visit_id","unit","units","weight_grams","occurred_at","outcome")}
+    end
+
     def void_catch
       v = open_visit
       r = item(v.catches.where(voided_at: nil), "catch_id")
@@ -547,6 +623,7 @@ module ::SoraeManager
       v = open_visit
       reason = str("reason", 250, required: true)
       check!(v.paid_amount.zero? && v.award_credit.zero? && v.deposit_credit.zero? && v.fish_credit.zero? && !@p.fish_documents.where(visit_id: v.id).exists?, "Lượt đã thu hoặc cấn trừ, không được hủy trực tiếp.")
+      check!(!@p.reward_claims.where(visit_id:v.id,voided_at:nil).exists? && !@p.expenses.where(visit_id:v.id,voided_at:nil,category:%w[award rung gift]).exists?, "Lượt có khoản thưởng, hãy trả ô thay vì hủy.")
       check!(!v.tournament_links.exists?, "Lượt có lịch sử giải đấu. Hãy trả ô thay vì hủy.")
       check!(!@p.fish_movements.where(visit_id: v.id,kind: "catch").where.not(outcome: "void").exists?, "Có dữ liệu cá, hãy trả ô hoặc đính chính cá trước.")
       v.update!(status: "cancelled", closed_at: Time.current, subtotal: v.calculate_total)
@@ -632,7 +709,7 @@ module ::SoraeManager
           end
         end
       end
-      r = @p.expenses.create!(name: str("name", 120, required: true), amount: amount,
+      r = @p.expenses.create!(actor_id: @actor.id, name: str("name", 120, required: true), amount: amount,
         tournament_id: t&.id, category: category, payment_method: cash_method, reference: reference,
         credit_amount: credit, visit_id: v&.id, spent_at: Time.current, note: str("note", 500))
       if credit.positive?
@@ -653,17 +730,33 @@ module ::SoraeManager
       end
       amount = int("amount", 1, 1_000_000_000)
       mode = str("mode", 20, required: true)
-      check!(%w[cash transfer offset].include?(mode), "Chọn hình thức trao thưởng.")
+      check!(%w[cash transfer offset later].include?(mode), "Chọn hình thức trao thưởng.")
       due = v.balance
       raise Conflict, "Số dư đã thay đổi; kiểm tra lại." unless due == int("expected_balance", 0, 200_000_000_000_000)
       credit = mode == "offset" ? [amount, due].min : 0
       cash = amount - credit
+      if mode == "later" || (mode == "offset" && @data["payout_method"] == "later" && cash.positive?)
+        check!(!v.tournament_links.exists?, "Thưởng chờ trả dùng cho lượt câu thường; xử lý thưởng giải ở trang giải.")
+        check!(@data["confirmed"] == true, "Xác nhận ghi nhận thưởng và phần cấn trừ thực tế.")
+        claim = @p.reward_claims.create!(visit_id:v.id,actor_id:@actor.id,kind:"rung",name:"Rung đột xuất · Ô #{v.seat}",quantity:1,amount:amount,proof:str("note",500))
+        result = {visit_id:v.id,kind:kind,reward_claim_id:claim.id,amount:amount,credit:0,cash_amount:0,remaining:amount}
+        if credit.positive?
+          original = @data
+          begin
+            @data = {"claim_id"=>claim.id,"amount"=>credit,"method"=>"offset","confirmed"=>true}
+            result.merge!(settle_reward)
+          ensure
+            @data = original
+          end
+        end
+        return result.merge(amount:amount,remaining:claim.reload.balance,balance:v.reload.balance)
+      end
       method = mode == "offset" ? (cash.positive? ? str("payout_method", 20, required: true) : "other") : mode
       check!(%w[cash transfer other].include?(method) && (!cash.positive? || %w[cash transfer].include?(method)), "Chọn cách trả tiền thưởng.")
       check!(@data["confirmed"] == true, "Xác nhận đã trao thưởng và/hoặc cấn trừ.")
       note = str("note", 500)
       link = v.tournament_links.where(released_at: nil).order(:id).last
-      r = @p.expenses.create!(name: "Rung đột xuất · Ô #{v.seat}", amount: amount,
+      r = @p.expenses.create!(actor_id: @actor.id, name: "Rung đột xuất · Ô #{v.seat}", amount: amount,
         category: "rung", tournament_id: link&.tournament_id, visit_id: v.id,
         reference: "sm043:rung:#{SecureRandom.uuid}", payment_method: method,
         credit_amount: credit, spent_at: Time.current, note: note)
@@ -695,7 +788,7 @@ module ::SoraeManager
       check!(!reference.to_s.start_with?("sm041:"), "Mã nội bộ được dành riêng.")
       check!(!reference || t, "Mã đối soát chỉ dùng với chương trình.")
       check!(!reference || !@p.incomes.where(tournament_id: t.id, reference: reference, voided_at: nil).exists?, "Mã khoản thu đã tồn tại.")
-      r = @p.incomes.create!(name: str("name", 120, required: true), category: category,
+      r = @p.incomes.create!(actor_id: @actor.id, name: str("name", 120, required: true), category: category,
         tournament_id: t&.id, amount: int("amount", 1, 1_000_000_000), payment_method: cash_method,
         received_at: Time.current, reference: reference, note: str("note", 500))
       { income_id: r.id, amount: r.amount, tournament_id: t&.id }

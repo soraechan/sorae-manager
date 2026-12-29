@@ -14,7 +14,7 @@ module ::SoraeManager
     requires_login
     before_action :privacy
     before_action :authorize!
-    before_action :load_pond, only: [:show, :activate, :command, :report, :finance, :customer_history, :business, :delete_empty_pond, :billing, :billing_detail, :visit_history, :inventory, :seat_history, :private_image, :fish_history]
+    before_action :load_pond, only: [:show, :activate, :command, :report, :finance, :customer_history, :business, :delete_empty_pond, :billing, :billing_detail, :visit_history, :inventory, :seat_history, :private_image, :fish_history, :reward_options]
 
     rescue_from RuleError do |e|
       render json: { errors: [e.message] }, status: e.is_a?(Conflict) ? :conflict : :unprocessable_entity
@@ -102,7 +102,7 @@ module ::SoraeManager
       raise RuleError, "Dữ liệu không hợp lệ." unless payload.is_a?(Hash)
       images = payload.delete("private_images") || []
       raise RuleError, "Ảnh đính kèm không hợp lệ." unless images.is_a?(Array) && images.length <= 3
-      raise RuleError, "Thao tác không hỗ trợ ảnh." if images.any? && !%w[receive pay checkout batch_pay release release_unpaid batch_release book_calendar cancel_booking add_service add_services extend void_line add_income add_expense void_income void_expense customer_debt_pay customer_debt_adjust fish_document fish_settlement inventory_stock grant_visit_reward claim_reward settle_reward quick_reward close_day save_customer].include?(operation)
+      raise RuleError, "Thao tác không hỗ trợ ảnh." if images.any? && !%w[receive pay checkout batch_pay release release_unpaid batch_release book_calendar cancel_booking add_service add_services extend void_line add_income add_expense void_income void_expense customer_debt_pay customer_debt_adjust fish_document fish_settlement inventory_stock grant_visit_reward claim_reward settle_reward quick_reward close_day save_customer edit_catch record_catch managed_catch].include?(operation)
       raise RuleError, "Chỉ một ảnh đại diện." if operation=="save_customer" && images.length>1
       raise RuleError, "Dữ liệu quá lớn." if payload.to_json.bytesize>12_000
       revision = params[:revision].to_s
@@ -118,6 +118,9 @@ module ::SoraeManager
           raise Conflict, "Mã yêu cầu đã được dùng cho thao tác khác." unless previous.fingerprint == fingerprint && previous.actor_id == current_user.id
         else
           raise Conflict, "Dữ liệu đã thay đổi trên thiết bị khác. Tải lại rồi kiểm tra." unless p.revision == revision.to_i
+          # Snapshot only for commands carrying evidence, under the same pond lock.
+          ledger_scopes = images.any? ? [Payment.where(visit_id:p.visits.select(:id)),p.incomes,p.expenses] : []
+          ledger_max = ledger_scopes.map { |scope| scope.maximum(:id).to_i }
           result = Operations.new(p, current_user, payload).execute!(operation)
           if images.any?
             ids = images.map do |encoded|
@@ -131,6 +134,9 @@ module ::SoraeManager
               PrivateImage.create!(profile_id:p.id,actor_id:current_user.id,content:bytes).id
             end
             result[:image_ids] = ids
+            ledger_scopes.zip(ledger_max).each do |scope, max_id|
+              scope.where("id > ?",max_id).update_all(image_ids:ids)
+            end
             p.customers.find(result[:customer_id]).update!(avatar_id:ids.first) if operation=="save_customer"
           end
           p.events.create!(actor_id: current_user.id, request_key: key, operation: operation, fingerprint: fingerprint, details: result)
@@ -147,6 +153,17 @@ module ::SoraeManager
       current_user.custom_fields["sorae_manager_default_pond"] = id.to_s
       current_user.save_custom_fields
       render json: {default_pond_id:user_default_pond}
+    end
+
+    def reward_options
+      p = Profile.find_by!(pond_id:@pond.id)
+      p.with_lock do
+        authorize_pond!
+        raise Discourse::InvalidAccess unless ModulePolicy.full_read?(p,current_user)
+        payload = params.permit(:visit_id,:kind,:fish_type_id,:catch_id,:occurred_at).to_h
+        # Preview does not authorize a write; quick_reward revalidates under lock.
+        render json: {rules: Operations.new(p,current_user,payload).reward_options}
+      end
     end
 
     def private_image
@@ -270,7 +287,9 @@ module ::SoraeManager
       p.with_lock do
         authorize_pond!
         raise Discourse::InvalidAccess unless ModulePolicy.full_read?(p,current_user)
-        report = FinanceReport.new(p, tournament_id: raw_id, period: period)
+        actor = params[:actor].presence
+        raise RuleError, "Người giao dịch không hợp lệ." if actor && actor!="unknown" && !/\A\d{1,15}\z/.match?(actor.to_s)
+        report = FinanceReport.new(p, tournament_id: raw_id, period: period,actor:actor)
         if request.format.csv?
           csv = CSV.generate { |out| report.export.each { |r| out << r.map { |v| safe_csv_cell(v) } } }
           send_data "\uFEFF" + csv, filename: "sorae-doi-soat-#{@pond.id}-#{raw_id || 'all'}.csv", type: "text/csv; charset=utf-8"
@@ -339,7 +358,11 @@ module ::SoraeManager
       p.with_lock do
         authorize_pond!
         raise Discourse::InvalidAccess unless ModulePolicy.full_read?(p,current_user)
-        render json: BusinessReport.new(p).data(first,last,page: params[:page].to_i.clamp(1,100_000),actor: params[:actor].presence,operation: params[:operation].presence,detail: true)
+        size=params[:audit_size].to_i
+        size=50 unless [20,50,100].include?(size)
+        q=params[:q].to_s.strip
+        raise RuleError, "Bộ lọc không hợp lệ." if q.length>120 || (params[:actor].present? && !/\A\d{1,15}\z/.match?(params[:actor].to_s))
+        render json: BusinessReport.new(p).data(first,last,page: params[:page].to_i.clamp(1,100_000),actor: params[:actor].presence,operation: params[:operation].presence,detail: true,query:q,category:params[:category].presence,audit_size:size,audit_page:params[:audit_page].presence&.to_i&.clamp(1,100_000))
       end
     end
 

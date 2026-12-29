@@ -6,10 +6,11 @@ module ::SoraeManager
   # a second ledger: linked visit IDs and explicit income/expense IDs are reused.
   class FinanceReport
     LIMIT = 100
-    def initialize(profile, tournament_id: nil, period: nil)
+    def initialize(profile, tournament_id: nil, period: nil, actor: nil)
       @p = profile
       @t = TournamentBridge.event_scope(profile).find(tournament_id) if tournament_id
       @period = period
+      @actor = actor
     end
 
     def visits
@@ -98,19 +99,38 @@ module ::SoraeManager
       }
     end
 
+    def actor_scope(scope)
+      return scope unless @actor.present?
+      scope.where(actor_id: @actor=="unknown" ? nil : @actor)
+    end
+
+    def self.actor_rows(rows)
+      names = User.where(id: rows.map(&:actor_id).compact.uniq).pluck(:id,:username).to_h
+      rows.map { |r| yield(r).merge(actor_id:r.actor_id,actor:names[r.actor_id],image_ids:r.respond_to?(:image_ids) ? r.image_ids : []) }
+    end
+
+    def staff_totals
+      p = payments.group(:actor_id).sum(:amount)
+      i = incomes.where(voided_at:nil).group(:actor_id).sum(:amount)
+      e = expenses.where(voided_at:nil).group(:actor_id).sum(Arel.sql("amount-credit_amount"))
+      ids = (p.keys+i.keys+e.keys).uniq
+      names = User.where(id:ids.compact).pluck(:id,:username).to_h
+      ids.map { |id| a=p.fetch(id,0)+i.fetch(id,0); b=e.fetch(id,0); {actor_id:id,actor:names[id],received:a,spent:b,net:a-b} }.sort_by { |r| [-r[:received],r[:actor_id].to_i] }
+    end
+
     def data(page, ledger_page)
       presenter = Presenter.new(@p)
-      payment_rows = payments.order(paid_at: :desc, id: :desc).offset((ledger_page-1)*LIMIT).limit(LIMIT)
-      income_rows = incomes.order(received_at: :desc, id: :desc).offset((ledger_page-1)*LIMIT).limit(LIMIT)
-      expense_rows = expenses.order(spent_at: :desc, id: :desc).offset((ledger_page-1)*LIMIT).limit(LIMIT)
+      payment_rows = actor_scope(payments).order(paid_at: :desc, id: :desc).offset((ledger_page-1)*LIMIT).limit(LIMIT)
+      income_rows = actor_scope(incomes).order(received_at: :desc, id: :desc).offset((ledger_page-1)*LIMIT).limit(LIMIT)
+      expense_rows = actor_scope(expenses).order(spent_at: :desc, id: :desc).offset((ledger_page-1)*LIMIT).limit(LIMIT)
       {
         tournament: @t && @t.slice(:id,:title,:status,:program_kind,:starts_at,:ends_at,:deleted_at),
-        settings: settings, summary: totals, page: page, ledger_page: ledger_page,
+        settings: settings, summary: totals, staff_totals:staff_totals, ledger_total:[actor_scope(payments).count,actor_scope(incomes).count,actor_scope(expenses).count].max, page: page, ledger_page: ledger_page,
         period: @period && [@period.begin.iso8601,@period.end.iso8601],
         visits: visits.order(started_at: :desc,id: :desc).offset((page-1)*50).limit(50).includes(:lines,:catches).map { |v| presenter.visit_row(v, line_rows: false) },
-        payments: payment_rows.map { |r| r.slice(:id,:visit_id,:amount,:payment_method,:paid_at,:note) },
-        incomes: income_rows.map { |r| r.slice(:id,:tournament_id,:name,:category,:amount,:payment_method,:reference,:received_at,:note,:voided_at) },
-        expenses: expense_rows.map { |r| r.slice(:id,:tournament_id,:name,:category,:amount,:payment_method,:reference,:visit_id,:credit_amount,:spent_at,:note,:voided_at).merge(cash_amount: r.cash_amount) },
+        payments: self.class.actor_rows(payment_rows.to_a) { |r| r.slice(:id,:visit_id,:amount,:payment_method,:paid_at,:note) },
+        incomes: self.class.actor_rows(income_rows.to_a) { |r| r.slice(:id,:tournament_id,:name,:category,:amount,:payment_method,:reference,:received_at,:note,:voided_at) },
+        expenses: self.class.actor_rows(expense_rows.to_a) { |r| r.slice(:id,:tournament_id,:name,:category,:amount,:payment_method,:reference,:visit_id,:credit_amount,:spent_at,:note,:voided_at).merge(cash_amount: r.cash_amount) },
       }
     end
 
@@ -122,15 +142,17 @@ module ::SoraeManager
         ["Thu khác trong kỳ",sum[:other_income]],["Thực thu trong kỳ",sum[:received]],
         ["Tổng chi đã ghi trong kỳ",sum[:expense_value]],["Cấn trừ giải thưởng trong kỳ (không phải thu/chi tiền)",sum[:credit_offset]],
         ["Thực chi trong kỳ",sum[:cash_expense]],["Dòng tiền thu trừ chi trong kỳ",sum[:cash_net]],["Còn phải thu hiện tại",sum[:receivable]],["Hóa đơn phát sinh trong kỳ",sum[:period_billed]],*sum[:methods].map { |m| ["Phương thức #{m[:method]}",m[:received],m[:spent],m[:net]] },[],
-        ["Loại", "ID", "Mã lượt", "Tên", "Giờ VN", "Hình thức", "Thực thu", "Thực chi", "Cấn trừ", "Giá trị", "Mã đối soát", "Trạng thái", "Ghi chú"]]
-      payments.find_each do |r|
-        rows << ["Thu lượt",r.id,r.visit_id,nil,r.paid_at.in_time_zone(Presenter::ZONE).strftime("%Y-%m-%d %H:%M"),r.payment_method,r.amount,0,0,r.amount,nil,"recorded",r.note]
+        ["Bộ lọc nhật ký",@actor || "Tất cả người giao dịch"],["Loại", "ID", "Mã lượt", "Tên", "Giờ VN", "Hình thức", "Thực thu", "Thực chi", "Cấn trừ", "Giá trị", "Mã đối soát", "Trạng thái", "Ghi chú", "Người giao dịch"]]
+      names = User.where(id: (payments.pluck(:actor_id)+incomes.pluck(:actor_id)+expenses.pluck(:actor_id)).compact.uniq).pluck(:id,:username).to_h
+      label = ->(r) { names[r.actor_id] || (r.actor_id ? "ID #{r.actor_id}" : "Không lưu") }
+      actor_scope(payments).find_each do |r|
+        rows << ["Thu lượt",r.id,r.visit_id,nil,r.paid_at.in_time_zone(Presenter::ZONE).strftime("%Y-%m-%d %H:%M"),r.payment_method,r.amount,0,0,r.amount,nil,"recorded",r.note,label.call(r)]
       end
-      incomes.find_each do |r|
-        rows << ["Thu khác",r.id,nil,r.name,r.received_at.in_time_zone(Presenter::ZONE).strftime("%Y-%m-%d %H:%M"),r.payment_method,r.voided_at ? 0 : r.amount,0,0,r.amount,r.reference,r.voided_at ? "voided" : "recorded",r.note]
+      actor_scope(incomes).find_each do |r|
+        rows << ["Thu khác",r.id,nil,r.name,r.received_at.in_time_zone(Presenter::ZONE).strftime("%Y-%m-%d %H:%M"),r.payment_method,r.voided_at ? 0 : r.amount,0,0,r.amount,r.reference,r.voided_at ? "voided" : "recorded",r.note,label.call(r)]
       end
-      expenses.find_each do |r|
-        rows << ["Chi #{r.category}",r.id,r.visit_id,r.name,r.spent_at.in_time_zone(Presenter::ZONE).strftime("%Y-%m-%d %H:%M"),r.payment_method,0,r.voided_at ? 0 : r.cash_amount,r.voided_at ? 0 : r.credit_amount,r.amount,r.reference,r.voided_at ? "voided" : "recorded",r.note]
+      actor_scope(expenses).find_each do |r|
+        rows << ["Chi #{r.category}",r.id,r.visit_id,r.name,r.spent_at.in_time_zone(Presenter::ZONE).strftime("%Y-%m-%d %H:%M"),r.payment_method,0,r.voided_at ? 0 : r.cash_amount,r.voided_at ? 0 : r.credit_amount,r.amount,r.reference,r.voided_at ? "voided" : "recorded",r.note,label.call(r)]
       end
       rows
     end

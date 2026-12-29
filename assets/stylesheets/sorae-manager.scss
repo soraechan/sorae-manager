@@ -431,3 +431,42 @@
   .sm047-thumb { display:inline-flex; align-items:center; gap:.4rem; margin:.3rem; }
   .sm047-thumb img { width:68px; height:68px; object-fit:cover; border-radius:.3rem; }
 }
+
+/* 0.4.8 — scoped additions only; existing seat grid, nav and Live CSS unchanged. */
+.sm048-log .sm048-fish-tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(96px,1fr)); gap:6px; margin:8px 0; }
+.sm048-fish-tiles .btn { display:flex; flex-direction:column; align-items:flex-start; white-space:normal; text-align:left; padding:8px; border:1px solid var(--primary-low); min-width:0; border-radius:6px; }
+.sm048-fish-tiles .sm048-selected { outline:2px solid var(--tertiary); outline-offset:-2px; }
+.sm048-log-row { display:grid; grid-template-columns:60px minmax(0,1fr) auto; align-items:center; gap:8px; margin:6px 0; padding:7px; border-radius:7px; border:1px solid var(--primary-low); }
+.sm048-log-seat { display:flex; flex-direction:column; align-items:center; min-width:0; padding:5px; border:1px solid var(--primary-low-mid); border-radius:5px; }
+.sm048-log-text { min-width:0; overflow-wrap:anywhere; }
+.sm048-log-text small,.sm048-log-seat small { display:block; }
+.sm048-log-row > .btn { white-space:nowrap; }
+.sm048-stock-card,.sm048-fish-card,.sm048-catalog,.sm048-reward-invoice { border:1px solid var(--primary-low); border-radius:8px; padding:10px; margin:8px 0; }
+.sm048-fish-card { display:flex; gap:8px; align-items:flex-start; justify-content:space-between; }
+.sm048-fish-card > div { min-width:0; flex:1; }
+.sm048-fish-prices { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; margin:8px 0; }
+.sm048-fish-prices span { display:flex; flex-direction:column; padding:6px; border-radius:5px; background:var(--secondary); font-size:.85em; overflow-wrap:anywhere; }
+.sm048-catalog summary { font-weight:700; cursor:pointer; }
+.sm048-catalog > .btn { margin-top:6px; }
+.sm048-index { flex:0 0 auto; border-radius:5px; padding:3px 7px; font-weight:700; background:var(--secondary); }
+.sm048-audit-row { border:1px solid var(--primary-low); border-radius:6px; margin:6px 0; padding:10px; overflow-wrap:anywhere; }
+.sm048-audit-row small { display:block; }
+.sm048-audit-row p { margin:5px 0 0; white-space:pre-wrap; }
+.sm048-sticky { position:sticky; top:var(--header-offset, 0px); z-index:3; background:var(--secondary); border:1px solid var(--tertiary); padding:8px; }
+.sm048-camera { display:block; margin-bottom:8px; }
+@media(max-width:760px) {
+  .sm-overview-v046 .sm-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .sm048-log .sm048-fish-tiles { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .sm048-log-row { grid-template-columns:52px minmax(0,1fr) auto; gap:5px; padding:5px; }
+  .sm048-log-row .btn-small { padding:6px; }
+  .sm048-fish-prices { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .sm048-fish-card { flex-wrap:wrap; }
+}
+.sm-shell {
+  :is(.sm048-log-row,.sm048-fish-card,.sm048-catalog,.sm048-audit-row,.sm048-fish-tiles .btn) {
+    background:color-mix(in srgb,var(--secondary) 90%,var(--sm-tone,var(--sm-gray)));
+    border-inline-start:3px solid var(--sm-tone,var(--sm-gray));
+    color:var(--primary);
+  }
+  .sm048-sticky { background:var(--secondary); top:var(--header-offset,0px); }
+}

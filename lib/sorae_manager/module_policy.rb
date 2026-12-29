@@ -39,7 +39,7 @@ module ::SoraeManager
     ACTION_MODULE = {
       "save_category"=>"services", "save_product"=>"services", "add_service"=>"services", "add_services"=>"services",
       "save_customer"=>"customers", "book"=>"booking", "book_calendar"=>"booking", "move_booking"=>"booking",
-      "batch_release"=>"bulk", "close_day"=>"close", "record_catch"=>"catch", "managed_catch"=>"catch",
+      "batch_release"=>"bulk", "close_day"=>"close", "record_catch"=>"catch", "edit_catch"=>"catch", "managed_catch"=>"catch",
       "extend"=>"extend", "move"=>"move", "edit_session"=>"edit_session", "grant_visit_reward"=>"reward",
       "customer_debt_adjust"=>"debt", "save_fish_type"=>"fish", "fish_document"=>"fish",
       "link_tournament"=>"live", "link_history"=>"live", "save_program_finance"=>"live",
@@ -103,6 +103,10 @@ module ::SoraeManager
       return if owner?(p,actor)
       raise Discourse::InvalidAccess if OWNER_ONLY.include?(op)
       perms = permissions(p,actor)
+      if op == "edit_catch"
+        raise Discourse::InvalidAccess unless perms.include?("full_read") && perms.include?("record_catch")
+        return
+      end
       if op == "quick_reward"
         raise Discourse::InvalidAccess unless perms.include?("full_read") && %w[managed_catch claim_reward].all? { |k| perms.include?(k) }
         raise Discourse::InvalidAccess if (data["method"] != "later" || data["deliver"] == true) && !perms.include?("settle_reward")

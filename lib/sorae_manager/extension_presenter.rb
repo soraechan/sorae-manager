@@ -45,7 +45,7 @@ module ::SoraeManager
       stocks = scope.where(kind: %w[stock document_stock transfer])
       docs = @p.fish_documents.where(id: stocks.where(kind: %w[stock document_stock]).select(:source_id))
       claims = @p.reward_claims.where(voided_at: nil,created_at: first.in_time_zone(zone)...(last+1).in_time_zone(zone))
-      { from: first.iso8601,to: last.iso8601,catches: rows,stock_entries: stocks.count,
+      { from: first.iso8601,to: last.iso8601,catches: rows,stock_entries: stocks.count,stock_external_entries:stocks.where(kind:%w[stock document_stock]).count,stock_transfer_entries:stocks.where(kind:"transfer").count,
         stock_cost: docs.sum(:total),stock_paid: docs.sum(:cash_settled),
         flip_claims: claims.where(kind: "flip").sum(:quantity),ring_claims: claims.where(kind: "ring").sum(:quantity),
         reward_value: claims.sum(:amount),reward_payable: @p.reward_claims.where(voided_at: nil).sum(Arel.sql("amount-paid-credit")),
@@ -80,9 +80,17 @@ module ::SoraeManager
       scope = Catch.where(visit_id:@p.visits.where.not(status:"cancelled").select(:id),voided_at:nil)
         .joins("LEFT JOIN sorae_manager_fish_movements sm047_move ON sm047_move.catch_id=sorae_manager_catches.id AND sm047_move.kind='catch'")
         .where("COALESCE(sm047_move.occurred_at,sorae_manager_catches.occurred_at,sorae_manager_catches.created_at) >= ? AND COALESCE(sm047_move.occurred_at,sorae_manager_catches.occurred_at,sorae_manager_catches.created_at) < ?",range.begin,range.end)
-      rows = scope.order(Arel.sql("COALESCE(sm047_move.occurred_at,sorae_manager_catches.occurred_at,sorae_manager_catches.created_at) DESC"),id: :desc).limit(100).includes(:visit).to_a
-      movements = @p.fish_movements.where(catch_id:rows.map(&:id)).index_by(&:catch_id)
-      {total:scope.count, rows:rows.map { |c| m=movements[c.id]; {id:c.id,visit_id:c.visit_id,seat:c.reported_seat || c.visit.seat,guest:c.reported_guest || c.visit.guest_name,species:c.species,quantity:c.quantity,grams:m&.weight_grams || c.grams,outcome:m&.outcome,at:m&.occurred_at || c.occurred_at || c.created_at} }}
+      rows = scope.order(Arel.sql("COALESCE(sm047_move.occurred_at,sorae_manager_catches.occurred_at,sorae_manager_catches.created_at) DESC, sorae_manager_catches.id DESC")).limit(100).includes(:visit).to_a
+      movements = @p.fish_movements.where(kind:"catch",catch_id:rows.map(&:id)).index_by(&:catch_id)
+      linked = TournamentVisit.where(visit_id:rows.map(&:visit_id)).pluck(:visit_id).to_set
+      photos = Hash.new { |h,k| h[k]=[] }
+      @p.events.where(operation:%w[record_catch managed_catch edit_catch quick_reward]).where("details->>'catch_id' IN (?)",rows.map { |c| c.id.to_s }).where("details ? 'image_ids'").order(:id).each do |e|
+        photos[e.details["catch_id"].to_i].concat(Array(e.details["image_ids"]))
+      end
+      group_counts = Hash.new(0)
+      scope.group("sorae_manager_catches.species").sum("sorae_manager_catches.quantity").each { |name,n| group_counts[name.presence || "Chưa ghi loại"] += n }
+      groups = group_counts.map { |name,n| {name:name,quantity:n} }
+      {total:scope.count, groups:groups, rows:rows.map { |c| m=movements[c.id]; {id:c.id,visit_id:c.visit_id,seat:c.reported_seat || c.visit.seat,guest:c.visit.guest_name,fish_type_id:c.fish_type_id,note:c.note,editable:!linked.include?(c.visit_id),image_ids:photos[c.id].uniq.last(6),species:c.species,quantity:c.quantity,grams:m&.weight_grams || c.grams,outcome:m&.outcome,at:m&.occurred_at || c.occurred_at || c.created_at} }}
     end
 
     def data(actor)
@@ -97,7 +105,7 @@ module ::SoraeManager
       claim_visits = @p.visits.where(id: (open_claims+claims).map(&:visit_id)).index_by(&:id)
       due_by_visit = claim_visits.transform_values { |v| v.balance }
       today = Presenter.new(@p).today
-      { release: "0.4.7", owner: owner, permissions: owner ? [] : ModulePolicy.permissions(@p,actor), enabled: enabled,
+      { release: "0.4.8", owner: owner, permissions: owner ? [] : ModulePolicy.permissions(@p,actor), enabled: enabled,
         nav: ModulePolicy.order(@p,"nav",ModulePolicy::NAV),quick: ModulePolicy.order(@p,"quick",ModulePolicy::QUICK),
         hidden_nav: ModulePolicy.hidden_nav(@p), overview_mode: ModulePolicy.overview_mode(@p),
         hidden_quick: ModulePolicy.hidden_quick(@p),
@@ -107,7 +115,7 @@ module ::SoraeManager
         types: types, movements: (pending+movements).uniq(&:id).map(&:attributes),
         movement_total: @p.fish_movements.count,
         rules: @p.reward_rules.order(priority: :desc,id: :desc).map(&:attributes),
-        claims: (open_claims+claims).uniq(&:id).map { |r| r.attributes.merge("balance"=>r.balance,"visit_due"=>due_by_visit.fetch(r.visit_id,0)) },
+        claims: (open_claims+claims).uniq(&:id).map { |r| r.attributes.merge("balance"=>r.balance,"visit_due"=>due_by_visit.fetch(r.visit_id,0),"seat"=>claim_visits[r.visit_id]&.seat,"guest"=>claim_visits[r.visit_id]&.guest_name) },
         reward_payable: @p.reward_claims.where(voided_at: nil).sum(Arel.sql("amount-paid-credit")),
         gift_pending: @p.reward_claims.where(voided_at: nil,gift_delivered_at: nil).where.not(gift_name: nil).count,
         dashboard_order: ModulePolicy.order(@p,"dashboard_order",%w[operations finance fish alerts]),
@@ -129,7 +137,7 @@ module ::SoraeManager
         now: Time.current.iso8601, staff_limited: true,
         visits: visits.map { |v| cash ? Presenter.new(@p).visit_row(v).slice(:id,:seat,:started_at,:ends_at,:balance,:subtotal,:paid_amount,:award_credit,:deposit_credit,:fish_credit,:debt_waiver,:discount,:status,:fish_count) : v.slice(:id,:seat,:started_at,:ends_at) },
         operational_staff: operational, cash_staff: cash,
-        bookings: [], extension: { release: "0.4.7", owner: false,permissions: perms,enabled: ModulePolicy.settings(@p),
+        bookings: [], extension: { release: "0.4.8", owner: false,permissions: perms,enabled: ModulePolicy.settings(@p),
           hidden_nav: ModulePolicy.hidden_nav(@p), overview_mode: ModulePolicy.overview_mode(@p),
         hidden_quick: ModulePolicy.hidden_quick(@p), quick:ModulePolicy.order(@p,"quick",ModulePolicy::QUICK),
           types: @p.fish_types.where(catalog_active:true).order(:name).map { |f| f.slice(:id,:name,:tracking_unit,:inventory_ready,:catalog_active,:catalog_group) } } }

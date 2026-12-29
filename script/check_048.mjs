@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import {money,localDate,stamp,clock,duration,seatRows,activeCatalog,formField as field,makeRequest} from "../assets/javascripts/discourse/lib/manager-format.js";
+const source=fs.readFileSync(new URL("../assets/javascripts/discourse/components/sorae-manager.gjs",import.meta.url),"utf8");
+const js=source.replace(/^import .*;\s*$/gm,"").replace(/<template>[\s\S]*<\/template>/,"").replace(/@(tracked|action)\s+/g,"").replace("export default class","return class");
+class Component{constructor(args){this.args=args;}willDestroy(){}}
+const requests=[];
+const ajax=async(url,opts)=>{requests.push([url,opts]);if(url.includes("reward-options"))return {rules:Number(opts.data.fish_type_id)===5?[{id:6,kind:"flip",fish_type_id:5,name:"Bú bình",amount:350000,schedule:{price_unit:"head"}}]:[]};return {audits:[],audit_page:1,audit_size:20,audit_total:0};};
+const Manager=new Function("Component","money","localDate","stamp","clock","duration","seatRows","activeCatalog","field","makeRequest","ajax",js)(Component,money,localDate,stamp,clock,duration,seatRows,activeCatalog,field,makeRequest,ajax);
+globalThis.window={confirm:()=>true,matchMedia:()=>({matches:false})};
+globalThis.requestAnimationFrame=()=>0;globalThis.document={hidden:false};
+const m=new Manager({model:{ponds:[],user_id:1}});
+try{
+ const enabled=Object.fromEntries(m.moduleRows.map(r=>[r.key,true]));
+ m.pondId="4";m.now=Date.parse("2026-12-28T09:05:00+07:00");
+ const types=[{id:5,name:"Trắm đen",catalog_active:true,catalog_group:"black",tracking_unit:"head",inventory_ready:true,lake:20,trang:5},{id:9,name:"Cá chép",catalog_active:true,catalog_group:"carp",tracking_unit:"gram",inventory_ready:true,lake:1000,trang:500}];
+ const catchRow={id:7,visit_id:21,seat:1,guest:"Anh A",fish_type_id:5,species:"Trắm đen",quantity:1,grams:2000,at:"2026-12-28T02:00:00Z",outcome:"reported",editable:true,image_ids:[54]};
+ const visit={id:21,seat:1,guest_name:"Anh A",started_at:"2026-12-28T01:00:00Z",ends_at:"2026-12-28T05:00:00Z",balance:300000,catches:[{id:7,fish_type_id:5,species:"Trắm đen",quantity:1,grams:2000}],visit_reward_summary:{total:350000,offset:300000,cash:0,pending:50000,gift_count:0},visit_reward_rows:[{id:"claim-7",claim_id:7,name:"Bú bình",balance:50000,visit_due:0,at:catchRow.at}]};
+ m.data={pond:{id:4,name:"Hồ thử"},profile:{seat_count:3,revision:2,warning_minutes:30},visits:[visit],bookings:[],customers:[],categories:[],products:[],plans:[],live_events:[],summary:{occupied:1},extension:{release:"0.4.8",owner:true,enabled,types,members:[],nav:m.navOrder.map(r=>r.id),quick:m.quickOrder.map(r=>r.id),daily_log:{total:2,groups:[{name:"Trắm đen",quantity:1},{name:"Cá chép",quantity:2}],rows:[catchRow,{...catchRow,id:8,species:"Cá chép",quantity:2,guest:"",fish_type_id:9}]},rules:[{id:6,kind:"flip",fish_type_id:5,name:"Bú bình",amount:350000,active:true,schedule:{price_unit:"head"}}]}};
+ m.selected=1;m.sendPending=async()=>{};
+ assert.equal(m.settingsReady,true);assert.equal(m.overviewOpen,false);m.toggleOverview();assert.equal(m.overviewOpen,true);
+ assert.ok(!m.quickActions.some(r=>r.id==="weigh"));assert.ok(m.quickActions.some(r=>r.id==="report"));
+ assert.equal(m.fishLogTiles[0].quantity,3);m.chooseLogFish("Cá chép");assert.equal(m.fishLogRows.length,1);assert.equal(m.fishLogRows[0].guest,"");
+ m.chooseLogFish("");assert.equal(m.fishLogRows[0].images[0].url,"/quan-ly-ho-cau/ponds/4/images/54");
+ m.openForm("edit_catch",catchRow);assert.equal(m.draft.catch_id,7);assert.equal(m.catchHour,"09:00");assert.equal(m.draft.grams,2);
+ assert.ok(m.fields.some(f=>f.name==="reason"));assert.equal(m.proofForm,true);
+ m.draft={...m.draft,reason:"Sửa nhầm",quantity:1,grams:2.5};await m.save({preventDefault(){}});
+ assert.equal(m.pending.operation,"edit_catch");assert.equal(JSON.parse(m.pending.payload).grams,2500);m.pending=null;m.reset();
+ m.form={op:"quick_reward",key:"qr"};m.draft={visit_id:21,kind:"flip",fish_type_id:5,occurred_at:"2026-12-28T09:05",reward_rule_id:"",override_price:"",quantity:1,method:"offset"};
+ await m.refreshRewardOptions();assert.equal(m.draft.reward_rule_id,"6");assert.equal(m.quickRewardAmount,350000);assert.equal(m.quickRewardSummary.remaining,"50,000đ");
+ m.draft={...m.draft,fish_type_id:9};await m.refreshRewardOptions();assert.equal(m.draft.reward_rule_id,"");assert.equal(m.quickRewardChoices.length,1);assert.ok(m.saveBlocked);
+ m.reset();assert.equal(m.visitRewardDueLabel,"50,000đ");assert.equal(m.visitRewardRows[0].canSettle,true);
+ m.openForm("grant_visit_reward");assert.equal(m.draft.payout_method,"later");m.draft={...m.draft,amount:"350000",confirmed:true};assert.equal(m.rewardDeferred,true);assert.equal(m.rewardCashLabel,"50,000đ");
+ await m.save({preventDefault(){}});assert.equal(JSON.parse(m.pending.payload).payout_method,"later");m.pending=null;m.reset();
+ assert.equal(m.catalogGroups[0].rows[0].index,1);assert.equal(m.catalogGroups[1].rows[0].index,2);
+ assert.equal(m.rewardRuleGroups[0].species[0].rows[0].amountLabel,"350,000đ");assert.equal(m.rewardRuleGroups[0].species[1].rows.length,0);
+ m.openForm("inventory_stock",{id:5,stockKind:"transfer"});m.draft={...m.draft,units:"2"};assert.equal(m.stockPreview.lakeAfter,"22 con");assert.equal(m.stockPreview.trangAfter,"3 con");m.reset();
+ m.business={audits:[{id:1,actor:"chuho",actor_id:1,operation:"edit_catch",created_at:catchRow.at,details:{reason:"Sai loại",before:{quantity:1,grams:2000},after:{quantity:1,grams:2500},amount:350000}}]};
+ assert.equal(m.auditGroups.length,1);assert.ok(m.businessAudit[0].detail.includes("350,000đ"));assert.ok(m.businessAudit[0].detail.includes("Trước"));assert.ok(!m.businessAudit[0].detail.includes('{"'));
+ m.bizAuditSize="20";m.bizCategory="fish";m.bizQuery="Trắm";await m.loadBusiness();assert.equal(requests.at(-1)[1].data.audit_size,"20");assert.equal(requests.at(-1)[1].data.q,"Trắm");
+ m.finance={staff_totals:[{actor_id:1,actor:"chuho",received:300000,spent:50000,net:250000}],payments:[{id:9,actor_id:1,actor:"chuho",image_ids:[12],amount:300000,paid_at:catchRow.at}]};
+ assert.equal(m.financeStaff[0].netLabel,"250,000đ");assert.equal(m.financePayments[0].actorLabel,"@chuho");assert.ok(m.financePayments[0].images[0].url.endsWith("/12"));
+ const board=source.slice(source.indexOf('class="sm-panel sm-billing'));
+ assert.ok(board.indexOf("sm048-sticky")<board.indexOf("{{#each this.billRows"));
+ assert.ok(source.includes('capture="environment"'));
+ console.log("PASS 048: compact dashboard, merged catch actions, historical fish edit payload, exact reward-option API + auto-selection, pending reward, photo links, grouped catalog/prices, stock preview, audit categories/search, actor finance, sticky batch pay (mock network).");
+}finally{m.willDestroy();}

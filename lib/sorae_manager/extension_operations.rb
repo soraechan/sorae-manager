@@ -463,6 +463,7 @@ module ::SoraeManager
     def settle_reward
       claim = item(@p.reward_claims.where(voided_at: nil),"claim_id")
       v = @p.visits.where.not(status: "cancelled").find(claim.visit_id)
+      check!(ModulePolicy.owner?(@p,@actor) || !v.tournament_links.exists?, "Không có quyền thay đổi thưởng của giải.")
       amount = int("amount",0,claim.balance)
       method = str("method",20,required: true)
       check!(%w[offset cash transfer].include?(method),"Hình thức không hợp lệ.")
@@ -475,7 +476,7 @@ module ::SoraeManager
       paid = amount-credit
       expense = nil
       if amount.positive?
-        expense = @p.expenses.create!(name: "#{claim.kind=='flip' ? 'Lật vợt' : 'Khuyên'} · #{claim.name}"[0,120],amount: amount,credit_amount: credit,
+        expense = @p.expenses.create!(actor_id: @actor.id, name: "#{ {'flip'=>'Lật vợt','ring'=>'Khuyên','rung'=>'Rung'}[claim.kind]} · #{claim.name}"[0,120],amount: amount,credit_amount: credit,
           visit_id: v.id,category: "rung",reference: "sm043:rung:sm044:#{claim.id}:#{SecureRandom.uuid}",payment_method: method=="offset" ? "other" : method,spent_at: Time.current)
         v.update!(award_credit: v.award_credit+credit)
         v.update!(status: "paid") if v.status=="released" && v.balance.zero?
@@ -486,6 +487,7 @@ module ::SoraeManager
 
     def void_reward
       r = item(@p.reward_claims.where(voided_at: nil),"claim_id")
+      check!(ModulePolicy.owner?(@p,@actor) || !@p.visits.find(r.visit_id).tournament_links.exists?, "Không có quyền thay đổi thưởng của giải.")
       check!(r.credit.zero? && r.paid.zero? && !r.gift_delivered_at,"Khoản đã trao/cấn phải đối soát, không hủy trực tiếp.")
       reason = str("reason",250,required: true)
       r.update!(voided_at: Time.current)

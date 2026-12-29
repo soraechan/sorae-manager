@@ -102,7 +102,7 @@ module ::SoraeManager
     def billing_detail(v, page)
       scope = v.payments.order(paid_at: :desc, id: :desc)
       { visit: visit_row(v), rewards: VisitHistory.new(@p, v).reward_data, page: page, payment_count: scope.count,
-        payments: scope.offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).map { |r| r.slice(:id, :amount, :payment_method, :paid_at, :note, :actor_id) } }
+        payments: FinanceReport.actor_rows(scope.offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).to_a) { |r| r.slice(:id, :amount, :payment_method, :paid_at, :note, :actor_id) } }
     end
 
     def plan_rows
@@ -125,9 +125,16 @@ module ::SoraeManager
           .where("details ->> 'kind' = 'gift' AND details ->> 'visit_id' IN (?)", ids.map(&:to_s))
           .group(Arel.sql("details ->> 'visit_id'")).count
         managed_gifts = @p.reward_claims.where(visit_id: ids,voided_at: nil).where.not(gift_delivered_at: nil).group(:visit_id).sum(:quantity)
+        claims = @p.reward_claims.where(visit_id:ids,voided_at:nil).group_by(&:visit_id)
+        award_rows = @p.expenses.where(visit_id:ids,category:%w[award rung gift],voided_at:nil).order(id: :desc).group_by(&:visit_id)
+        gift_rows = @p.events.where(operation:"grant_visit_reward").where("details ->> 'kind' = 'gift' AND details ->> 'visit_id' IN (?)",ids.map(&:to_s)).group_by { |e| e.details["visit_id"].to_i }
         visits.each do |v|
           amount, credit = sums.fetch(v[:id], [0, 0])
-          v[:visit_reward_summary] = { total: amount, offset: credit, cash: amount - credit, gift_count: gift_counts.fetch(v[:id].to_s, 0)+managed_gifts.fetch(v[:id],0) }
+          pending = Array(claims[v[:id]]).sum(&:balance)
+          v[:visit_reward_rows] = Array(award_rows[v[:id]]).map { |r| {id:"expense-#{r.id}",name:r.name,amount:r.amount,credit:r.credit_amount,paid:r.cash_amount,at:r.spent_at,image_ids:r.image_ids} } +
+            Array(gift_rows[v[:id]]).map { |r| {id:"gift-#{r.id}",name:r.details["name"],gift:true,at:r.created_at} } +
+            Array(claims[v[:id]]).select { |r| r.balance>0 || r.gift_name }.map { |r| {id:"claim-#{r.id}",claim_id:r.id,name:r.name,gift_name:r.gift_name,balance:r.balance,at:r.created_at,visit_due:v[:balance],gift_pending:r.gift_name.present? && !r.gift_delivered_at,visit_id:v[:id]} }
+          v[:visit_reward_summary] = { total: amount+pending, offset: credit, cash: amount - credit, pending:pending, gift_count: gift_counts.fetch(v[:id].to_s, 0)+managed_gifts.fetch(v[:id],0) }
         end
       end
       debts = @p.visits.where(status: "released").order(closed_at: :desc, id: :desc)
@@ -215,21 +222,23 @@ module ::SoraeManager
       rows = [["Ngày", day.iso8601], ["Đã thu", summary[:paid]], ["Tiền câu lượt đóng", summary[:fee]],
         ["Phí giải lượt đóng",summary[:event_fee]],["Dịch vụ lượt đóng", summary[:service]],["Thu khác",summary[:other_income]],["Cấn trừ thưởng",summary[:award_credit]], ["Giảm giá", summary[:discount]], ["Chi phí đã ghi", summary[:expenses]],
         ["Thu trừ chi đã ghi (không phải lợi nhuận kế toán)", summary[:paid] - summary[:expenses]], [],
-        ["Loại", "Mã", "Ô", "Tên khách / nội dung", "Giờ VN", "Trạng thái", "Tiền câu", "Dịch vụ", "Giảm", "Đã thu", "Hình thức", "Chi phí tiền", "Phí giải", "Cấn trừ"]]
+        ["Loại", "Mã", "Ô", "Tên khách / nội dung", "Giờ VN", "Trạng thái", "Tiền câu", "Dịch vụ", "Giảm", "Đã thu", "Hình thức", "Chi phí tiền", "Phí giải", "Cấn trừ", "Người giao dịch"]]
       receipts.includes(:lines, :catches).find_each do |v|
         r = visit_row(v, line_rows: false)
         rows << ["Lượt câu", v.id, v.seat, v.guest_name, v.closed_at.in_time_zone(ZONE).strftime("%Y-%m-%d %H:%M"),
           v.status, r[:fee], r[:service], v.discount, nil, nil, nil, r[:event_fee], v.award_credit]
       end
+      names = User.where(id:(transactions.pluck(:actor_id)+incomes.pluck(:actor_id)+expenses.pluck(:actor_id)).compact.uniq).pluck(:id,:username).to_h
+      actor_label = ->(r) { names[r.actor_id] || (r.actor_id ? "ID #{r.actor_id}" : "Không lưu") }
       transactions.includes(:visit).find_each do |payment|
-        rows << ["Thu tiền", payment.id, payment.visit.seat, "Lượt ##{payment.visit_id}", payment.paid_at.in_time_zone(ZONE).strftime("%Y-%m-%d %H:%M"), "recorded", nil, nil, nil, payment.amount, payment.payment_method, nil]
+        rows << ["Thu tiền", payment.id, payment.visit.seat, "Lượt ##{payment.visit_id}", payment.paid_at.in_time_zone(ZONE).strftime("%Y-%m-%d %H:%M"), "recorded", nil, nil, nil, payment.amount, payment.payment_method, nil,nil,nil,actor_label.call(payment)]
       end
       incomes.find_each do |r|
-        rows << ["Thu khác",r.id,nil,r.name,r.received_at.in_time_zone(ZONE).strftime("%Y-%m-%d %H:%M"),r.voided_at ? "cancelled" : "recorded",nil,nil,nil,r.voided_at ? 0 : r.amount,r.payment_method,nil,nil,nil]
+        rows << ["Thu khác",r.id,nil,r.name,r.received_at.in_time_zone(ZONE).strftime("%Y-%m-%d %H:%M"),r.voided_at ? "cancelled" : "recorded",nil,nil,nil,r.voided_at ? 0 : r.amount,r.payment_method,nil,nil,nil,actor_label.call(r)]
       end
       expenses.find_each do |e|
         rows << ["Chi phí", e.id, nil, e.name, e.spent_at.in_time_zone(ZONE).strftime("%Y-%m-%d %H:%M"),
-          e.voided_at ? "cancelled" : "recorded", nil, nil, nil, nil, nil, e.voided_at ? 0 : e.cash_amount, nil, e.voided_at ? 0 : e.credit_amount]
+          e.voided_at ? "cancelled" : "recorded", nil, nil, nil, nil, nil, e.voided_at ? 0 : e.cash_amount, nil, e.voided_at ? 0 : e.credit_amount,actor_label.call(e)]
       end
       rows
     end
@@ -242,13 +251,13 @@ module ::SoraeManager
       {
         summary: totals(day), page: page, total: scope.count,
         payment_total: Payment.where(visit_id: @p.visits.select(:id), paid_at: period).count,
-        payments: Payment.where(visit_id: @p.visits.select(:id), paid_at: period).order(paid_at: :desc, id: :desc).limit(100).map { |r| r.slice(:id,:visit_id,:amount,:payment_method,:paid_at,:note) },
+        payments: FinanceReport.actor_rows(Payment.where(visit_id: @p.visits.select(:id), paid_at: period).order(paid_at: :desc, id: :desc).limit(100).to_a) { |r| r.slice(:id,:visit_id,:amount,:payment_method,:paid_at,:note) },
         receipts: scope.offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).includes(:lines, :catches).map { |v| visit_row(v) },
         expense_page: expense_page, expense_total: expense_scope.count,
-        expenses: expense_scope.offset((expense_page - 1) * PAGE_SIZE).limit(PAGE_SIZE).map { |r| r.slice(:id, :name, :amount, :spent_at, :note, :voided_at, :category, :tournament_id, :reference, :credit_amount, :visit_id, :payment_method).merge(cash_amount: r.cash_amount) },
-        incomes: @p.incomes.where(received_at: period).order(received_at: :desc,id: :desc).limit(100).map { |r| r.slice(:id,:name,:category,:amount,:payment_method,:received_at,:reference,:note,:voided_at,:tournament_id) },
+        expenses: FinanceReport.actor_rows(expense_scope.offset((expense_page - 1) * PAGE_SIZE).limit(PAGE_SIZE).to_a) { |r| r.slice(:id, :name, :amount, :spent_at, :note, :voided_at, :category, :tournament_id, :reference, :credit_amount, :visit_id, :payment_method).merge(cash_amount: r.cash_amount) },
+        incomes: FinanceReport.actor_rows(@p.incomes.where(received_at: period).order(received_at: :desc,id: :desc).limit(100).to_a) { |r| r.slice(:id,:name,:category,:amount,:payment_method,:received_at,:reference,:note,:voided_at,:tournament_id) },
         audit_page: audit_page, audit_total: audits.count,
-        audit: audits.offset((audit_page - 1) * PAGE_SIZE).limit(PAGE_SIZE).map { |r| r.slice(:id, :actor_id, :operation, :details, :created_at) },
+        audit: FinanceReport.actor_rows(audits.offset((audit_page - 1) * PAGE_SIZE).limit(PAGE_SIZE).to_a) { |r| r.slice(:id, :actor_id, :operation, :details, :created_at) },
       }
     end
   end
