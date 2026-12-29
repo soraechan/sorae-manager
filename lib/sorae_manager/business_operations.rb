@@ -39,15 +39,16 @@ module ::SoraeManager
 
     def archive_pond
       check!(@data["confirm_archive"] == true, "Xác nhận lưu trữ hồ.")
-      check!(!@p.visits.where(status: "open").exists? && !@p.bookings.where(status: "reserved").exists?, "Hoàn tất lượt câu và đặt ô trước khi lưu trữ.")
-      check!(!TournamentBridge.event_scope(@p).where(deleted_at: nil, status: %w[open closed running settling]).exists?, "Còn chương trình hoạt động.")
-      @p.update!(archived_at: Time.current)
-      { archived_at: @p.archived_at.iso8601 }
+      @p.pond.with_lock do
+        PondLifecycle.ensure_idle!(@p.pond, @p)
+        @p.update!(archived_at: Time.current, purge_at: 15.days.from_now, archive_notice_at: nil)
+      end
+      { archived_at: @p.archived_at.iso8601, purge_at: @p.purge_at.iso8601 }
     end
 
     def restore_pond
       check!(@p.archived_at.present?, "Hồ không trong trạng thái lưu trữ.")
-      @p.update!(archived_at: nil)
+      @p.update!(archived_at: nil, purge_at: nil, archive_notice_at: nil)
       { restored: true }
     end
 

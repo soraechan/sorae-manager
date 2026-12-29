@@ -18,6 +18,7 @@ SoraeManager::Engine.routes.draw do
   get "/ponds/:id/fish-history" => "manager#fish_history", defaults: { format: :json }, constraints: { id: /\d+/ }
   get "/ponds/:id/business" => "manager#business", defaults: { format: :json }, constraints: { id: /\d+/ }
   post "/ponds/:id/activate" => "manager#activate", defaults: { format: :json }, constraints: { id: /\d+/ }
+  post "/ponds/:id/lifecycle" => "manager#lifecycle", defaults: { format: :json }, constraints: { id: /\d+/ }
   post "/ponds/:id/command" => "manager#command", defaults: { format: :json }, constraints: { id: /\d+/ }
   get "/ponds/:id/customers/:customer_id/history" => "manager#customer_history", defaults: { format: :json }, constraints: { id: /\d+/, customer_id: /\d+/ }
   get "/ponds/:id/finance" => "manager#finance", defaults: { format: :json }, constraints: { id: /\d+/ }

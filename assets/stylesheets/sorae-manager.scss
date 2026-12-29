@@ -754,3 +754,22 @@
   .sm-panel,.sm-row > div,.sm-form label,.sm-form input,.sm-form select { min-width:0; max-width:100%; box-sizing:border-box; }
   @media(max-width:360px) { .sm-actions { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 }
+
+/* v0.4.15: same seat form in Manager and embedded tournament. */
+.sm-shell {
+  .sm0415-pond-filters { display:grid; grid-template-columns: minmax(0,2fr) minmax(0,1fr); gap:.5rem; }
+  .sm0415-pond-filters label { display:grid; gap:.25rem; min-width:0; }
+  .sm0415-pond-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:.6rem; border-top:1px solid var(--primary-low); padding:.65rem 0; }
+  .sm0415-pond-row strong,.sm0415-pond-row small { display:block; overflow-wrap:anywhere; }
+  .sm0415-pond-actions { display:flex; flex-wrap:wrap; gap:.3rem; }
+  .sm0415-pond-actions .btn { min-height:40px; white-space:normal; }
+  .sm-form.sm0415-seat-action { position:fixed; z-index:10060; left:50%; top:50%; bottom:auto; transform:translate(-50%,-50%); width:min(620px,94vw); max-width:100%; max-height:90vh; max-height:90dvh; overflow:auto; box-sizing:border-box; margin:0; background:var(--secondary); }
+  .sm-form.sm0415-seat-action > .sm-title { position:sticky; top:0; z-index:2; background:var(--secondary); }
+  .sm-form.sm0415-seat-action > button[type=submit] { position:sticky; bottom:0; z-index:2; width:100%; min-height:46px; }
+  @media(max-width:760px) {
+    .sm0415-pond-row { grid-template-columns:minmax(0,1fr); }
+    .sm0415-pond-actions .btn { flex:1 1 30%; }
+    .sm-form.sm0415-seat-action { top:auto; bottom:0; transform:translateX(-50%); width:100%; max-height:calc(100dvh - 56px); border-radius:14px 14px 0 0; padding-bottom:max(.7rem,env(safe-area-inset-bottom)); }
+    .sm-form.sm0415-seat-action :is(input,select,textarea) { font-size:16px; }
+  }
+}

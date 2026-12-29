@@ -7,6 +7,7 @@ require_relative "../../../lib/sorae_manager/operations"
 require_relative "../../../lib/sorae_manager/presenter"
 require_relative "../../../lib/sorae_manager/finance_report"
 require_relative "../../../lib/sorae_manager/extension_presenter"
+require_relative "../../../lib/sorae_manager/pond_lifecycle"
 
 module ::SoraeManager
   class ManagerController < ::ApplicationController
@@ -28,14 +29,14 @@ module ::SoraeManager
 
     def index
       return render("default/empty") unless request.format.json? || request.xhr?
-      render json: { ponds: pond_rows, user_id: current_user.id, default_pond_id: user_default_pond }
+      render json: { ponds: pond_rows, user_id: current_user.id, default_pond_id: user_default_pond, is_admin: current_user.admin? }
     end
 
     def show
       p = Profile.find_by(pond_id: @pond.id)
       unless p
         raise Discourse::InvalidAccess unless owner_of_pond?
-        return render json: { pond: Presenter.pond_row(@pond), profile: nil }
+        return render json: { pond: pond_row(@pond, nil), profile: nil }
       end
       p.with_lock { authorize_pond!; render json: state_for(p) }
     end
@@ -85,6 +86,11 @@ module ::SoraeManager
         raise RuleError, "Hồ đã lưu trữ." if profile.archived_at.present?
       end
       profile.with_lock { authorize_pond!; render json: state_for(profile) }
+    end
+
+    def lifecycle
+      PondLifecycle.perform!(params[:id], current_user, params[:operation].to_s, confirmation: params[:confirmation])
+      render json: { ponds: pond_rows, default_pond_id: user_default_pond }
     end
 
     def command
@@ -149,7 +155,7 @@ module ::SoraeManager
 
     def set_default_pond
       id = params[:pond_id].presence
-      accessible_ponds.find(id) if id
+      accessible_ponds.where(manager_hidden: false).find(id) if id
       raise RuleError, "Hồ đã lưu trữ." if id && Profile.where(pond_id:id).where.not(archived_at:nil).exists?
       current_user.custom_fields["sorae_manager_default_pond"] = id.to_s
       current_user.save_custom_fields
@@ -406,7 +412,7 @@ module ::SoraeManager
 
     def user_default_pond
       id = current_user.custom_fields["sorae_manager_default_pond"].presence
-      id && accessible_ponds.exists?(id:id) && !Profile.where(pond_id:id).where.not(archived_at:nil).exists? ? id.to_s : nil
+      id && accessible_ponds.where(manager_hidden: false).exists?(id:id) && !Profile.where(pond_id:id).where.not(archived_at:nil).exists? ? id.to_s : nil
     end
 
     def safe_csv_cell(value)
@@ -444,14 +450,24 @@ module ::SoraeManager
     end
 
     def state_for(p)
-      return ExtensionPresenter.new(p).limited(current_user) unless ModulePolicy.full_read?(p,current_user)
-      Presenter.new(p).state.merge(extension: ExtensionPresenter.new(p).data(current_user))
+      state = if ModulePolicy.full_read?(p,current_user)
+        Presenter.new(p).state.merge(extension: ExtensionPresenter.new(p).data(current_user))
+      else
+        ExtensionPresenter.new(p).limited(current_user)
+      end
+      state.merge(pond: pond_row(p.pond, p))
     end
 
     def pond_rows
       ponds = accessible_ponds.order(:name, :id).to_a
       configured = Profile.where(pond_id: ponds.map(&:id)).index_by(&:pond_id)
-      ponds.map { |pond| Presenter.pond_row(pond, configured[pond.id]&.id).merge(archived_at: configured[pond.id]&.archived_at) }
+      ponds.map { |pond| pond_row(pond, configured[pond.id]) }
+    end
+
+    def pond_row(pond, profile)
+      Presenter.pond_row(pond, profile&.id).merge(archived_at: profile&.archived_at, purge_at: profile&.purge_at,
+        hidden_from_picker: pond.manager_hidden, can_manage: current_user.admin? || pond.owner_id == current_user.id,
+        owner_username: (pond.owner&.username if current_user.admin?))
     end
 
     def load_pond

@@ -1065,4 +1065,65 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     expect(p.visits.first.lines.first.unit_price).to eq(250000)
   end
 
+
+  it "0415 restricts reset and purge to administrators, verifies the exact name and scopes data" do
+    sign_in(owner)
+    a = pond_for(owner, "lifecycle-a")
+    pa = activate(a)
+    catalog(pa)
+    success(pa, "save_customer", { name: "Khách A", active: true })
+    sign_in(other_owner)
+    b = pond_for(other_owner, "lifecycle-b")
+    pb = activate(b)
+    catalog(pb)
+    success(pb, "save_customer", { name: "Khách B", active: true })
+    post "#{base}/ponds/#{a.id}/lifecycle.json", params: { operation: "purge", confirmation: a.name }
+    expect(response.status).to eq(403)
+    sign_in(owner)
+    post "#{base}/ponds/#{a.id}/lifecycle.json", params: { operation: "reset", confirmation: a.name }
+    expect(response.status).to eq(403)
+    sign_in(admin)
+    post "#{base}/ponds/#{a.id}/lifecycle.json", params: { operation: "purge", confirmation: "wrong" }
+    expect(response.status).to eq(422)
+    expect(pa.customers.count).to eq(1)
+    post "#{base}/ponds/#{a.id}/lifecycle.json", params: { operation: "reset", confirmation: a.name }
+    expect(response.status).to eq(200), response.body
+    expect(pa.customers.count).to eq(0)
+    expect(pa.plans.count).to eq(1)
+    expect(pb.customers.count).to eq(1)
+    post "#{base}/ponds/#{a.id}/lifecycle.json", params: { operation: "purge", confirmation: a.name }
+    expect(response.status).to eq(200), response.body
+    expect(SoraeTournaments::Pond.exists?(a.id)).to eq(false)
+    expect(SoraeManager::Profile.exists?(pa.id)).to eq(false)
+    expect(pb.customers.count).to eq(1)
+    expect(SoraeManager::AdminAudit.where(pond_id: a.id).pluck(:operation)).to include("reset", "purge")
+  end
+
+  it "0415 separates hidden state, archives for 15 days, and cancels purge on restore" do
+    sign_in(owner)
+    a = pond_for(owner, "archive-a")
+    p = activate(a)
+    success(p, "save_customer", { name: "Khách giữ lại", active: true })
+    post "#{base}/ponds/#{a.id}/lifecycle.json", params: { operation: "hide" }
+    expect(response.status).to eq(200)
+    expect(a.reload.manager_hidden).to eq(true)
+    expect(p.reload.archived_at).to be_nil
+    post "#{base}/ponds/#{a.id}/lifecycle.json", params: { operation: "show" }
+    expect(response.status).to eq(200)
+    post "#{base}/ponds/#{a.id}/lifecycle.json", params: { operation: "archive" }
+    expect(response.status).to eq(200)
+    expect(p.reload.purge_at).to be_within(2.seconds).of(p.archived_at + 15.days)
+    old_deadline = p.purge_at
+    post "#{base}/ponds/#{a.id}/lifecycle.json", params: { operation: "restore" }
+    expect(response.status).to eq(200)
+    expect(p.reload.purge_at).to be_nil
+    SoraeManager::PondLifecycle.process_archive!(a.id, now: old_deadline + 1.hour)
+    expect(p.customers.count).to eq(1)
+    post "#{base}/ponds/#{a.id}/lifecycle.json", params: { operation: "archive" }
+    expect(response.status).to eq(200)
+    SoraeManager::PondLifecycle.process_archive!(a.id, now: p.reload.purge_at + 1.hour)
+    expect(SoraeTournaments::Pond.exists?(a.id)).to eq(false)
+    expect(SoraeManager::Customer.where(profile_id: p.id)).to be_empty
+  end
+
 end
