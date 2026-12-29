@@ -32,8 +32,9 @@ module ::SoraeManager
       require!(full_supported?, "Cần cập nhật SORAE TRỰC TIẾP v0.1.28 để đồng bộ đặt ô.")
       t = event_scope(profile).where(deleted_at: nil).find(booking.tournament_id)
       t.with_lock do
-        require!(t.live? && %w[open running].include?(t.status) && Time.current < t.ends_at && t.capacity == profile.seat_count,
-          "Chương trình không còn nhận đặt ô hoặc số ô không khớp.")
+        require!(t.live? && %w[open running].include?(t.status) && Time.current < t.ends_at,
+          "Chương trình không còn nhận đặt ô.")
+        require!(booking.seat.between?(1, [t.capacity, profile.seat_count].min), "Ô không có trong cả sơ đồ hồ và giải đấu.")
         require!(booking.arrival_at < t.ends_at, "Giờ đến phải trước giờ hết chương trình.")
         require!(!t.seat_assignments.booked.exists?(seat: booking.seat), "Ô giải đã có khách hoặc được đặt trước.")
         row = t.seat_assignments.find_or_initialize_by(seat: booking.seat)
@@ -60,6 +61,7 @@ module ::SoraeManager
       return if booking.tournament_id.nil?
       t = event_scope(profile).find(booking.tournament_id)
       t.with_lock do
+        require!(target.between?(1, [t.capacity, profile.seat_count].min), "Ô đích không có trong cả sơ đồ hồ và giải đấu.")
         require!(%w[open running].include?(t.status) && !t.seat_assignments.booked.exists?(seat: target), "Không đổi ô đặt của giải đã hết giờ hoặc ô đích không trống.")
         row = t.seat_assignments.find_by!(seat: booking.seat)
         require!(row.reserved? && !row.occupied?, "Ô đặt giải đã thay đổi.")
@@ -111,7 +113,7 @@ module ::SoraeManager
         allowed_status = t.live? ? %w[open running] : %w[closed running]
         require!(t.deleted_at.nil? && t.pond_id == profile.pond_id && allowed_status.include?(t.status) && Time.current < t.ends_at,
           "Chỉ liên kết chương trình chưa hết giờ của đúng hồ (giải đăng ký cần bốc thăm trước).")
-        require!(t.capacity == profile.seat_count, "Số ô giải phải bằng sơ đồ hồ.")
+        require!(visit.seat.between?(1, [t.capacity, profile.seat_count].min), "Ô không có trong cả sơ đồ hồ và giải đấu.")
         require!(!visit.tournament_links.exists?, "Lượt câu đã liên kết chương trình. Không tự sao chép sang giải khác.")
         row = nil
         if t.live?

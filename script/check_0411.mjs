@@ -68,6 +68,24 @@ try{
  assert.ok(requests.some(r=>r[0].includes("reward-options")&&r[1].data.live_weighing_id==="101"));
  reset();
  assert.match(source,/this\.competitionSummary\.fishSummary/);
+ // 0.4.14: receive from the exact Live program, even if absent from the list or old capacity differs.
+ m.args={...m.args,embedded:true,programInfo:{id:42,title:"Giải thử",mode:"live",status:"running",capacity:"50",ends_at_iso:"2027-01-10T00:00:00+07:00"}};
+ m.programId="42";m.selected=2;m.data.extension.release="0.4.14";m.data.integration_available=true;m.data.full_integration_available=true;
+ assert.equal(m.receiveHere,true);assert.equal(m.preselectEvent,"42");assert.equal(m.settingsReady,true);
+ assert.equal(m.bookingEvents[1].value,"42");assert.equal(m.allSeatChoices.length,3);
+ m.openForm("receive");assert.equal(m.draft.tournament_id,"42");
+ change("start_day","2026-12-28");change("start_clock0410","09:05");
+ await m.save(ev);p=JSON.parse(m.pending.payload);assert.equal(p.tournament_id,"42");assert.equal(p.seat,2);reset();
+ m.data.live_events=[{...m.args.programInfo,status:"settling"}];assert.equal(m.receiveHere,false);assert.match(m.receiveBlockReason,/hết giờ/);m.openForm("receive");assert.ok(!m.form);m.data.live_events=[];reset();
+ m.selected=4;assert.equal(m.receiveHere,false);assert.match(m.receiveBlockReason,/sơ đồ/);m.openForm("receive");assert.ok(!m.form);
+ m.selected=2;m.data.bookings=[{id:777,seat:2,tournament_id:99,arrival_at:"2026-12-28T02:00:00Z"}];assert.equal(m.receiveHere,false);assert.match(m.receiveBlockReason,/giải khác/);m.data.bookings=[];
+ m.openForm("book_calendar");assert.equal(m.draft.tournament_id,"42");m.draft={...m.draft,seat:4};await m.save(ev);assert.ok(!m.pending);assert.match(m.error,/sơ đồ/);reset();
+ assert.equal(m.receiveHere,true);
+ const bridge=fs.readFileSync(new URL("../lib/sorae_manager/tournament_bridge.rb",import.meta.url),"utf8");
+ assert.match(bridge,/booking.seat.between\?\(1, \[t.capacity, profile.seat_count\].min\)/);
+ assert.match(bridge,/visit.seat.between\?\(1, \[t.capacity, profile.seat_count\].min\)/);
+ assert.match(bridge,/target.between\?\(1, \[t.capacity, profile.seat_count\].min\)/);
+ console.log("PASS 0414: exact program fallback, mismatched capacity common seat, blocked out-of-range/ended/foreign reservation, correct receive payload.");
  console.log("PASS 0413: shared seat summary, canonical fish selection and reward request without duplicate catch ID.");
  console.log("PASS 0411: release compatibility, catalog, reward presets and weekday payload, comma/caret/decimal rejection, partial/group and single collection, overnight receive, manual end, shared embedded compact forms.");
 }finally{m.willDestroy();}

@@ -209,7 +209,7 @@ export default class SoraeManager extends Component {
   }
   get rewardSourceCatches(){return this.visit?.tournament_active?(this.visit.live_catches||[]):(this.visit?.catches||[]).filter(c=>!c.voided_at);}
   get rewardCatchChoices(){return [choice("",this.visit?.tournament_active?"— Chọn cá đã báo trong giải —":"Cá mới lên (chưa báo)"),...this.rewardSourceCatches.map(c=>choice(c.id,(c.species||"Chưa ghi loại")+" · "+c.quantity+" con"+(c.grams!=null?" · "+(c.grams/1000).toLocaleString("vi-VN")+" kg":"")+(c.occurred_at?" · "+clock(c.occurred_at):"")+" · #"+c.id))];}
-  get quickRewardRule(){return (["0.4.8","0.4.9","0.4.9.1","0.4.10","0.4.11","0.4.12","0.4.13"].includes(this.extension.release)?this.matchingRewardRules:(this.extension.rules||[])).find(r=>String(r.id)===String(this.draft.reward_rule_id));}
+  get quickRewardRule(){return (["0.4.8","0.4.9","0.4.9.1","0.4.10","0.4.11","0.4.12","0.4.13","0.4.14"].includes(this.extension.release)?this.matchingRewardRules:(this.extension.rules||[])).find(r=>String(r.id)===String(this.draft.reward_rule_id));}
   get quickRewardAmount(){const rule=this.quickRewardRule;if(!rule)return 0;if(this.draft.override_price!=="")return Number(this.draft.override_price)||0;
     const c=this.rewardSourceCatches.find(x=>String(x.id)===String(this.draft.catch_id));const q=this.draft.kind==="ring"?Number(this.draft.reward_quantity||1):c?.quantity||Number(this.draft.quantity||1);
     return rule.schedule?.price_unit==="kg"?Math.round(rule.amount*(Number(String(this.draft.grams||"").replace(",","."))||((c?.grams||0)/1000))):rule.amount*q;}
@@ -402,7 +402,28 @@ export default class SoraeManager extends Component {
   get serviceLines(){return this.visibleLines.filter(l=>l.kind==="service");}
   get canMoveVisit(){const event=this.data?.live_events?.find(t=>String(t.id)===String(this.visit?.tournament_id));return !this.visit?.tournament_active||event?.competition===false;}
   get currentProgramVisit(){return !this.embedded||!this.visit?.tournament_id||String(this.visit.tournament_id)===String(this.programId);}
-  get receiveHere(){return !this.embedded||Boolean(this.preselectEvent);}
+  get embeddedEvent(){
+    if(!this.embedded||!this.programId)return null;
+    const id=String(this.programId), info=this.args.programInfo;
+    return (this.data?.live_events||[]).find(t=>String(t.id)===id)||(info&&String(info.id)===id?info:null);
+  }
+  eventOpen(t){
+    return !!t&&((t.mode==="live"&&["open","running"].includes(t.status))||(t.mode==="registered"&&["closed","running"].includes(t.status)))&&Date.parse(t.ends_at_iso||t.ends_at)>this.now;
+  }
+  eventBlockReason(seat=this.selected, booking=this.booking){
+    if(!this.embedded)return "";
+    if(!this.profile)return "Đang tải thông tin hồ.";
+    if(this.archived)return "Hồ đã lưu trữ, không thể nhận ô.";
+    if(this.data?.integration_available===false)return "Chưa kết nối được SORAE TRỰC TIẾP.";
+    const t=this.embeddedEvent,n=Number(seat);
+    if(!t)return "Không tìm thấy giải đang điều hành. Tải lại trang giải.";
+    if(!Number.isInteger(n)||n<1||n>Number(this.profile.seat_count)||n>Number(t.capacity))return "Ô này không có trong cả sơ đồ hồ và giải đấu. Kiểm tra số ô.";
+    if(!this.eventOpen(t))return "Giải đã hết giờ hoặc chưa mở nhận ô. Kiểm tra trạng thái và giờ kết thúc giải.";
+    if(booking?.tournament_id&&String(booking.tournament_id)!==String(t.id))return "Ô đặt trước thuộc giải khác. Nhận khách trong đúng chương trình.";
+    return "";
+  }
+  get receiveBlockReason(){return this.eventBlockReason();}
+  get receiveHere(){return !this.receiveBlockReason;}
   get competitionSummary(){
     if(!this.visit?.tournament_active||!this.currentProgramVisit)return null;
     if(this.embedded&&this.args.competitionInfo)return this.args.competitionInfo;
@@ -533,7 +554,7 @@ export default class SoraeManager extends Component {
   willDestroy(){super.willDestroy();clearInterval(this.timer);clearInterval(this.syncTimer);}
   get locked(){return this.busy||!!this.pending;}
   get archived(){return Boolean(this.profile?.archived_at);}
-  get allSeatChoices(){return Array.from({length:this.profile?.seat_count||0},(_,i)=>choice(i+1,"Ô "+(i+1)));}
+  get allSeatChoices(){const count=this.embedded?Math.min(this.profile?.seat_count||0,Number(this.embeddedEvent?.capacity)||0):this.profile?.seat_count||0;return Array.from({length:count},(_,i)=>choice(i+1,"Ô "+(i+1)));}
   get calendarRows(){return (this.data?.calendar_bookings||[]).filter(b=>!this.bookingDay||localTime(b.arrival_at).slice(0,10)===this.bookingDay).map(b=>({...b,when:stamp(b.arrival_at)+" – "+stamp(b.ends_at),depositLabel:money(b.deposit_amount),occupied:this.data.visits.some(v=>v.seat===b.seat)}));}
   @action filterBooking(e){this.bookingDay=e.target.value;}
   @action calendarAction(op,b){if(this.locked)return;this.openForm(op,b);}
@@ -708,7 +729,7 @@ export default class SoraeManager extends Component {
 
   get extension(){return this.data?.extension||{};}
   get isOwner(){return this.extension.owner!==false;}
-  get settingsReady(){return this.extension.owner===true&&["0.4.6","0.4.7","0.4.8","0.4.9","0.4.9.1","0.4.10","0.4.11","0.4.12","0.4.13"].includes(this.extension.release)&&!!this.extension.enabled&&Array.isArray(this.extension.members)&&Array.isArray(this.extension.nav)&&Array.isArray(this.extension.quick);}
+  get settingsReady(){return this.extension.owner===true&&["0.4.6","0.4.7","0.4.8","0.4.9","0.4.9.1","0.4.10","0.4.11","0.4.12","0.4.13","0.4.14"].includes(this.extension.release)&&!!this.extension.enabled&&Array.isArray(this.extension.members)&&Array.isArray(this.extension.nav)&&Array.isArray(this.extension.quick);}
   get settingsLocked(){return this.locked||this.archived||!this.settingsReady;}
   get members(){return (this.extension.members||[]).map(r=>({...r,levelLabel:this.extension.levels?.[r.level]?.label||"Tùy chỉnh",permissionLabel:(r.permissions||[]).map(k=>k==="full_read"?"Xem toàn bộ":k==="operational_read"?"Xem ô đang hoạt động và bảng giá":operationNames[k]||k).join(" · ")||"Chưa cấp thao tác"}));}
   get memberLimit(){return this.members.length>=10;}
@@ -757,7 +778,7 @@ export default class SoraeManager extends Component {
   @action endLayoutDrag(){this.dragLayout=null;}
   @action dropLayout(r,e){e.preventDefault();const from=this.dragLayout;this.dragLayout=null;if(!from||this.settingsLocked||from.group!==r.group||from.id===r.id)return;const order=this.layoutRows.map(x=>x.id),i=order.indexOf(from.id),j=order.indexOf(r.id);if(i<0||j<0)return;order.splice(i,1);order.splice(j,0,from.id);this.extensionCommand("order_modules",{group:r.group,order});}
   canUseQuick(id){if(this.isOwner)return true;const p=this.extension.permissions||[];if(["report","weigh"].includes(id))return p.includes("record_catch")||p.includes("managed_catch");if(["buy","sell"].includes(id))return p.includes("fish_document");if(id==="history")return p.includes("full_read");if(["flip","ring"].includes(id))return p.includes("full_read")&&p.includes("managed_catch")&&p.includes("claim_reward");return p.includes(quickOp[id]);}
-  get customQuick(){return ["0.4.6","0.4.7","0.4.8","0.4.9","0.4.9.1","0.4.10","0.4.11","0.4.12","0.4.13"].includes(this.extension.release)||(!this.embedded&&(this.extension.owner===false||Object.keys(quickModule).some(k=>!["flip","ring"].includes(k)&&!this.moduleOn(quickModule[k]))||this.showFlip||this.showRing||this.quickOrder.map(r=>r.id).join()!==Object.keys(quickLabels).join()));}
+  get customQuick(){return ["0.4.6","0.4.7","0.4.8","0.4.9","0.4.9.1","0.4.10","0.4.11","0.4.12","0.4.13","0.4.14"].includes(this.extension.release)||(!this.embedded&&(this.extension.owner===false||Object.keys(quickModule).some(k=>!["flip","ring"].includes(k)&&!this.moduleOn(quickModule[k]))||this.showFlip||this.showRing||this.quickOrder.map(r=>r.id).join()!==Object.keys(quickLabels).join()));}
   get quickActions(){return this.quickPreview.filter(r=>!["buy","sell",...(this.embedded?[]:["weigh"])].includes(r.id)&&this.canUseQuick(r.id)&&(!this.embedded||this.currentProgramVisit||!["flip","ring","reward"].includes(r.id))).map(r=>({...r,label:this.visit?.tournament_active&&r.id==="reward"?"Rung / quà ngoài giải":r.label,tone:"sm-btn-"+quickTone[r.id],disabled:this.locked||this.archived||(!this.isOwner&&this.visit?.tournament_active&&["flip","ring"].includes(r.id))||(!this.isOwner&&quickOp[r.id]&&!this.extension.permissions?.includes(quickOp[r.id]))||(r.id==="service"&&!this.orderReady)||(r.id==="extend"&&!this.receiveReady)||(r.id==="move"&&(!this.canMoveVisit||!this.moveChoices.length))||(r.id==="pay"&&!this.hasBalance)||(["report","weigh"].includes(r.id)&&!this.currentProgramVisit)}));}
   @action runQuick(id){if(id==="report"||id==="weigh")return this.openCatch();if(id==="history")return this.toggleHistory();if(id==="buy"||id==="sell")return this.openFish(id,true);if(id==="flip"||id==="ring"){if(this.visit?.tournament_active&&(!this.isOwner||!this.currentProgramVisit)){this.error="Chỉ chủ hồ ghi thưởng cá đã báo của giải hiện tại.";return;}return this.openForm("quick_reward",{kind:id});}this.openForm(quickOp[id]);}
   @action async extensionCommand(op,payload){if(this.settingsLocked)return;if(this.form&&!window.confirm("Bỏ nội dung đang nhập?"))return;this.reset();this.pending=makeRequest(op,payload,this.profile.revision,newKey());await this.sendPending();}
@@ -859,14 +880,17 @@ export default class SoraeManager extends Component {
   get paymentState(){const v=this.visit;return !v?"":v.balance===0?"Đã tất toán":v.paid_amount>0||v.award_credit>0||v.deposit_credit>0||v.fish_credit>0||v.debt_waiver>0?"Đã thu / cấn một phần":"Chưa thanh toán";}
   get hasBalance(){return this.visit?.balance>0;}
   get integrationReady(){return this.data?.integration_available;}
-  get eventChoices(){return (this.data?.live_events||[]).filter(t=>t.capacity===this.profile.seat_count&&((t.mode==="live"&&["open","running"].includes(t.status))||(t.mode==="registered"&&["closed","running"].includes(t.status)))&&Date.parse(t.ends_at)>this.now).map(t=>choice(t.id,t.title));}
-  get bookingEvents(){return [choice("","Không liên kết giải"),...this.eventChoices.filter(o=>this.data.live_events.some(t=>String(t.id)===o.value&&t.mode==="live"))];}
+  get eventChoices(){
+    if(this.embedded)return this.receiveHere?[choice(this.embeddedEvent.id,this.embeddedEvent.title)]:[];
+    return (this.data?.live_events||[]).filter(t=>Number(t.capacity)>=this.selected&&this.eventOpen(t)).map(t=>choice(t.id,t.title));
+  }
+  get bookingEvents(){return [choice("","Không liên kết giải"),...this.eventChoices.filter(o=>this.embedded?this.embeddedEvent?.mode==="live":this.data.live_events.some(t=>String(t.id)===o.value&&t.mode==="live"))];}
   get receiveEvents(){return [choice("","Không liên kết giải"),...this.eventChoices];}
   get policyChoices(){return [choice("base","Đã gồm trong giá ca"),choice("free","Miễn phí giải (vẫn thu ca câu)"),choice("surcharge","Thu phụ phí giải riêng")];}
   get feeChoices(){return [choice("preset","Áp dụng phí đã thiết lập của chương trình"),...this.policyChoices];}
   get preselectEvent(){
+    if(this.embedded)return this.receiveHere?String(this.programId):"";
     if(this.eventChoices.some(x=>x.value===this.programId))return this.programId;
-    if(this.embedded)return "";
     const running=this.eventChoices.filter(x=>this.data.live_events.some(t=>String(t.id)===x.value&&t.status==="running"));
     return running.length===1?running[0].value:"";
   }
@@ -1077,7 +1101,7 @@ export default class SoraeManager extends Component {
   }
 
   setError(e){this.error=e?.jqXHR?.responseJSON?.errors?.join(" · ")||e?.responseJSON?.errors?.join(" · ")||e?.message||"Không thực hiện được. Kiểm tra kết nối và quyền truy cập.";}
-  update(data){const oldVisitId=this.historyOpen&&this.historyScope==="current"?this.visit?.id:null;const oldRevision=this.profile?.revision;if(data.now){this.clockOffset=Date.parse(data.now)-Date.now();this.now=Date.now()+this.clockOffset;}if(String(this.data?.pond?.id)!==String(data.pond.id)){this.livePage=1;this.settingsTab="pond";this.layoutSection="nav";this.overviewOverride=null;}this.data=data;this.pondId=String(data.pond.id);this.rememberPond(this.pondId);this.ponds=this.ponds.map(p=>p.id===data.pond.id?data.pond:p);if(this.profile&&this.selected>this.profile.seat_count)this.selected=1;if(this.limitedStaff){this.tab="seats";this.report=null;this.finance=null;this.business=null;this.history=null;this.invHistory=null;this.clearBillBoard();}else if(this.profile&&!this.embedded&&!this.nav.some(r=>r.value===this.tab))this.tab="seats";if(oldVisitId!=null){if(String(oldVisitId)!==String(this.visit?.id))this.closeVisitHistory();else if(oldRevision!==this.profile?.revision&&!this.visitHistoryLoading)this.fetchVisitHistory(this.visitHistory?.page||1);}void this.syncBillBoard();}
+  update(data){const oldVisitId=this.historyOpen&&this.historyScope==="current"?this.visit?.id:null;const oldRevision=this.profile?.revision;if(data.now){this.clockOffset=Date.parse(data.now)-Date.now();this.now=Date.now()+this.clockOffset;}if(String(this.data?.pond?.id)!==String(data.pond.id)){this.livePage=1;this.settingsTab="pond";this.layoutSection="nav";this.overviewOverride=null;}this.data=data;this.pondId=String(data.pond.id);this.rememberPond(this.pondId);this.ponds=this.ponds.map(p=>p.id===data.pond.id?data.pond:p);if(!this.embedded&&this.profile&&this.selected>this.profile.seat_count)this.selected=1;if(this.limitedStaff){this.tab="seats";this.report=null;this.finance=null;this.business=null;this.history=null;this.invHistory=null;this.clearBillBoard();}else if(this.profile&&!this.embedded&&!this.nav.some(r=>r.value===this.tab))this.tab="seats";if(oldVisitId!=null){if(String(oldVisitId)!==String(this.visit?.id))this.closeVisitHistory();else if(oldRevision!==this.profile?.revision&&!this.visitHistoryLoading)this.fetchVisitHistory(this.visitHistory?.page||1);}void this.syncBillBoard();}
   reset(){this.closeVisitHistory();this.selectedCalendar=null;this.form=null;this.draft={};this.pickerQuery="";this.error="";this.notice="";}
   @action async choosePond(e){
     if(this.locked)return;
@@ -1146,6 +1170,10 @@ export default class SoraeManager extends Component {
   @action toggleReceipt(id){this.receiptId=this.receiptId===id?null:id;}
   @action openForm(op,row=null){
     if(this.locked)return;
+    if(this.embedded&&["receive","book","book_calendar","link_tournament"].includes(op)){
+      const reason=this.eventBlockReason(row?.arrival_at?row.seat:this.selected,row?.arrival_at?row:this.booking);
+      if(reason){this.error=reason;return;}
+    }
     if(op==="save_member"&&(this.settingsLocked||(!row&&this.memberLimit)))return;
     if(this.profile&&!this.isOwner&&op!=="new_pond"&&!(op==="edit_catch"?this.canEditFishLog:this.extension.permissions?.includes(op))){this.error="Bạn không có quyền thực hiện thao tác này.";return;}
     if(this.archived&&!["restore_pond","new_pond"].includes(op)){this.error="Hồ lưu trữ chỉ xem lịch sử; khôi phục trước khi thao tác.";return;}
@@ -1253,6 +1281,10 @@ export default class SoraeManager extends Component {
   @action async save(e){
     e.preventDefault();if(this.locked||!this.form||this.imageBusy)return;
     const op=this.form.op;
+    if(this.embedded&&["receive","book","book_calendar","link_tournament"].includes(op)){
+      const reason=this.eventBlockReason(this.draft.seat??this.selected,this.booking);
+      if(reason){this.error=reason;this.reportAfterReceive=false;return;}
+    }
     for(const f of this.fields.filter(x=>x.currency&&!x.hidden)){const raw=String(this.draft[f.name]??"");if(raw===""&&!f.required)continue;if(!/^\d{1,15}$/.test(raw)||Number(raw)<(f.min??0)||Number(raw)>(f.max??Number.MAX_SAFE_INTEGER)){this.error="Kiểm tra "+f.label+".";return;}}
     if(this.receive0411&&(!this.receiveClockValid0411||Number(this.draft.old_debt_amount||0)>(this.debtCustomer?.debt||0))){this.error="Kiểm tra giờ ca và số tiền thu nợ.";return;}
     if(this.directPay0411&&this.directPayInvalid0411){this.error="Kiểm tra số tiền thực thu.";return;}
@@ -1547,12 +1579,13 @@ export default class SoraeManager extends Component {
                 {{else}}
                   {{#unless this.booking}}{{#each this.seatCalendarRows key="id" as |b|}}<div class="sm-row"><div><strong>{{b.guest_name}}</strong><small>{{b.when}} · Cọc {{b.depositLabel}}</small></div><button type="button" class="btn" disabled={{this.locked}} {{on "click" (fn this.calendarAction "receive" b)}}>Nhận đặt trước</button></div>{{/each}}{{/unless}}
                   {{#if this.booking}}<p><strong>{{this.booking.guest_name}}</strong> · {{this.bookingTime}}</p><p>{{this.booking.note}}</p>{{/if}}
+                  {{#if this.receiveBlockReason}}<p class="sm-alert" role="status">{{this.receiveBlockReason}}</p>{{/if}}
                   {{#if this.receiveReady}}
                     <button type="button" class="btn btn-primary sm-full sm-btn-green" disabled={{unless this.receiveHere true this.locked}} {{on "click" (fn this.openForm "receive" null)}}>{{if this.booking "Khách đến – nhận ô" (if this.embedded "Nhận ô" "＋ Nhận ô")}}</button>
                   {{else}}<p>Chưa có ca câu đang bán. Vào Thiết lập để tạo giá ca.</p>{{/if}}
                   {{#if this.booking}}
                     {{#if this.moveChoices.length}}<button type="button" class="btn sm-full sm-btn-blue" disabled={{this.locked}} {{on "click" (fn this.openForm "move_booking" null)}}>Đổi ô đặt</button>{{/if}}<button type="button" class="btn sm-full sm-btn-red" disabled={{this.locked}} {{on "click" (fn this.openForm "cancel_booking" null)}}>Hủy đặt ô</button>
-                  {{else}}{{#if this.embedded}}{{#if this.showBookingAdd}}<button type="button" class="btn sm-full sm-btn-blue" disabled={{this.locked}} {{on "click" (fn this.openForm "book_calendar" null)}}>Đặt trước theo lịch</button>{{/if}}<button type="button" class="btn sm-full sm-btn-blue" disabled={{this.locked}} {{on "click" (fn this.openForm "book" null)}}>Giữ ô nhanh (không cọc)</button>{{else}}<div class="sm049-empty-actions">{{#if this.showBookingAdd}}<button type="button" class="btn sm-full sm-btn-blue" disabled={{this.locked}} {{on "click" (fn this.openForm "book_calendar" null)}}>📅 Đặt trước theo lịch</button><button type="button" class="btn sm-full sm-btn-amber" disabled={{this.locked}} {{on "click" (fn this.openForm "book" null)}}>🔖 Giữ ô nhanh (không cọc)</button>{{/if}}</div>{{/if}}{{/if}}<button type="button" class="btn sm-btn-gray sm-full" {{on "click" this.toggleHistory}}>☷ Lịch sử ô</button>
+                  {{else}}{{#if this.embedded}}{{#if this.showBookingAdd}}<button type="button" class="btn sm-full sm-btn-blue" disabled={{unless this.receiveHere true this.locked}} {{on "click" (fn this.openForm "book_calendar" null)}}>Đặt trước theo lịch</button>{{/if}}<button type="button" class="btn sm-full sm-btn-blue" disabled={{unless this.receiveHere true this.locked}} {{on "click" (fn this.openForm "book" null)}}>Giữ ô nhanh (không cọc)</button>{{else}}<div class="sm049-empty-actions">{{#if this.showBookingAdd}}<button type="button" class="btn sm-full sm-btn-blue" disabled={{this.locked}} {{on "click" (fn this.openForm "book_calendar" null)}}>📅 Đặt trước theo lịch</button><button type="button" class="btn sm-full sm-btn-amber" disabled={{this.locked}} {{on "click" (fn this.openForm "book" null)}}>🔖 Giữ ô nhanh (không cọc)</button>{{/if}}</div>{{/if}}{{/if}}<button type="button" class="btn sm-btn-gray sm-full" {{on "click" this.toggleHistory}}>☷ Lịch sử ô</button>
                 {{/if}}
               </section>
             </div>
@@ -1732,7 +1765,7 @@ export default class SoraeManager extends Component {
             </section>
           {{else if this.showSettings}}
             <section class="sm-panel sm-settings-v045">
-              <div class="sm-title"><h2>Thiết lập hồ</h2><small>v0.4.13 Beta</small></div>
+              <div class="sm-title"><h2>Thiết lập hồ</h2><small>v0.4.14 Beta</small></div>
               {{#if this.settingsReady}}<div class="sm-toolbar">{{#each this.settingsSections key="id" as |t|}}<button type="button" aria-pressed={{t.active}} class="btn {{if t.active "sm-btn-teal" "sm-btn-gray"}}" {{on "click" (fn this.switchSetting t.id)}}>{{t.label}}</button>{{/each}}</div>{{/if}}
               {{#if this.settingsReady}}
               {{#if this.settingFeatures}}
