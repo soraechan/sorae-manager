@@ -140,10 +140,10 @@ export default class SoraeManager extends Component {
     const ms=which==="now"?this.now:Date.parse(value+"+07:00")+delta*60000;
     if(!Number.isFinite(ms))return;
     const t=localTime(ms);
-    if(which==="end")this.draft={...this.draft,end_day:t.slice(0,10),end_hour:t.slice(11,13),end_minute:t.slice(14,16)};
+    if(which==="end")this.draft={...this.draft,end_day:t.slice(0,10),end_hour:t.slice(11,13),end_minute:t.slice(14,16),...(this.isClockEdit&&this.compact0410?{end_clock0410:t.slice(11,16)}:{})};
     else {this.draft={...this.draft,occurred_at:t,confirmed:false};if(this.quickReward)this.refreshRewardOptions();}
   }
-  get editDuration(){return duration((Date.parse(this.endValue+"+07:00")-Date.parse(this.startValue+"+07:00"))/60000);}
+  get editDuration(){if(this.isClockEdit&&this.compact0410&&!this.validEditClock0410)return "Giờ không hợp lệ";return duration((Date.parse(this.endValue+"+07:00")-Date.parse(this.startValue+"+07:00"))/60000);}
   @action catchDate(e){this.draft={...this.draft,occurred_at:e.target.value+"T"+(this.draft.occurred_at?.slice(11,16)||"00:00"),confirmed:false};if(this.quickReward)this.refreshRewardOptions();}
   @action catchClock(e){this.draft={...this.draft,occurred_at:(this.draft.occurred_at?.slice(0,10)||localTime(this.now).slice(0,10))+"T"+e.target.value,confirmed:false};if(this.quickReward)this.refreshRewardOptions();}
   get catchDay(){return this.draft.occurred_at?.slice(0,10)||"";}
@@ -193,11 +193,12 @@ export default class SoraeManager extends Component {
     }catch(e){if(seq===this.rewardOptionsSeq&&this.form?.key===f.key){this.rewardOptionsState="Không tải được bảng giá. Đổi loại cá hoặc giờ để thử lại.";this.draft={...this.draft,reward_rule_id:"",confirmed:false};}}
   }
   get rewardCatchChoices(){return [choice("","Báo cá mới, chưa ghi nhận"),...(this.visit?.catches||[]).filter(c=>!c.voided_at).map(c=>choice(c.id,"#"+c.id+" · "+(c.species||"Chưa ghi loại")+" · "+c.quantity+" con"))];}
-  get quickRewardRule(){return (["0.4.8","0.4.9","0.4.9.1"].includes(this.extension.release)?this.matchingRewardRules:(this.extension.rules||[])).find(r=>String(r.id)===String(this.draft.reward_rule_id));}
+  get quickRewardRule(){return (["0.4.8","0.4.9","0.4.9.1","0.4.10"].includes(this.extension.release)?this.matchingRewardRules:(this.extension.rules||[])).find(r=>String(r.id)===String(this.draft.reward_rule_id));}
   get quickRewardAmount(){const rule=this.quickRewardRule;if(!rule)return 0;if(this.draft.override_price!=="")return Number(this.draft.override_price)||0;
     const c=(this.visit?.catches||[]).find(x=>String(x.id)===String(this.draft.catch_id));const q=this.draft.kind==="ring"?Number(this.draft.reward_quantity||1):c?.quantity||Number(this.draft.quantity||1);
     return rule.schedule?.price_unit==="kg"?Math.round(rule.amount*(Number(String(this.draft.grams||"").replace(",","."))||((c?.grams||0)/1000))):rule.amount*q;}
   get quickRewardSummary(){const a=this.quickRewardAmount,credit=this.draft.method==="offset"?Math.min(a,Math.max(0,this.visit?.balance||0)):0;return {total:money(a),credit:money(credit),remaining:money(this.draft.method==="cash"||this.draft.method==="transfer"?0:a-credit)};}
+  get quickPayout0410(){const a=this.quickRewardAmount,credit=this.draft.method==="offset"?Math.min(a,Math.max(0,this.visit?.balance||0)):0;return {payout:money(a-credit),afterDue:money(Math.max(0,(this.visit?.balance||0)-credit)),hasPayout:a>credit};}
   @action fishHistoryFilter(key,e){this[key]=e.target.value;}
   @action async fishHistoryLoad(page=1){if(this.locked)return;const pond=this.pondId;this.busy=true;try{const x=await ajax(this.path+"/fish-history.json",{data:{from:this.fishHistoryFrom,to:this.fishHistoryTo,q:this.fishHistoryQuery,kind:this.fishHistoryKind,status:this.fishHistoryStatus,page}});if(pond===this.pondId)this.fishHistoryData=x;}catch(e){this.setError(e);}finally{this.busy=false;}}
   @action fishHistoryPage(delta){this.fishHistoryLoad(Math.max(1,(this.fishHistoryData?.page||1)+delta));}
@@ -231,6 +232,16 @@ export default class SoraeManager extends Component {
   @tracked debtOnly=false;
   @tracked bulkIds=[];
   @tracked billBoard=null;
+  @tracked billYesterday0410=false;
+  @action toggleBillYesterday0410(){this.billYesterday0410=!this.billYesterday0410;if(!this.billYesterday0410){const hidden=new Set(this.billRows.filter(v=>v.dayGroup0410==="yesterday").map(v=>v.id));this.billIds=this.billIds.filter(id=>!hidden.has(id));if([...hidden].some(id=>String(id)===String(this.billDetailId)))this.clearBillDetail();}}
+  get billPeriod0410(){return this.billFilter==="debt"||this.billAppliedQuery?"all":"recent";}
+  get billPeriodLabel0410(){return !this.billBoard?.today?"Máy chủ chưa hỗ trợ lọc ngày; vẫn hiển thị toàn bộ hóa đơn.":this.billPeriod0410==="all"?"Đang xem cả các ngày cũ theo bộ lọc.":"Hóa đơn hôm nay, hôm qua và ô còn đang câu. Lọc Công nợ hoặc tìm kiếm để xem các ngày cũ.";}
+  get billGroups0410(){
+    const rows=this.billRows;if(!this.billBoard?.today)return [{id:"legacy",label:"Hóa đơn",rows,visible:true}].filter(g=>g.rows.length);const groups=[["today","Hôm nay"],["older_open","Ô đang câu từ ngày trước"],["yesterday","Hôm qua"],["older","Hóa đơn cũ / công nợ"]];
+    return groups.map(([id,label])=>({id,label,rows:rows.filter(v=>v.dayGroup0410===id),visible:id!=="yesterday"||this.billYesterday0410||this.billPeriod0410==="all",isYesterday:id==="yesterday"&&this.billPeriod0410==="recent"})).filter(g=>g.rows.length);
+  }
+  get billVisible0410(){return this.billGroups0410.filter(g=>g.visible).flatMap(g=>g.rows);}
+
   @tracked billFilter="all";
   @tracked billQuery="";
   @tracked billIds=[];
@@ -284,6 +295,25 @@ export default class SoraeManager extends Component {
   @tracked serviceGroup="";
   @tracked cart={};
   @tracked advanced=false;
+  @tracked proofExpanded0410=false;
+  @tracked timeExpanded0410=false;
+  @tracked cartExpanded0410=false;
+  get compact0410(){return !this.embedded&&(this.servicePicker||this.rewardForm||this.quickReward||this.timedCatch||this.isClockEdit);}
+  get compactStyle0410(){return this.compact0410?"sm0410-compact "+(this.servicePicker?"sm0410-service":this.isClockEdit?"sm0410-clock":this.quickReward?"sm0410-reward":this.rewardForm?"sm0410-gift":"sm0410-catch"):"";}
+  @action toggleProof0410(){this.proofExpanded0410=!this.proofExpanded0410;}
+  @action toggleTime0410(){this.timeExpanded0410=!this.timeExpanded0410;}
+  @action toggleCart0410(){this.cartExpanded0410=!this.cartExpanded0410;}
+  get validCatchTime0410(){return /^\d{4}-\d{2}-\d{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(this.draft.occurred_at||"")&&Number.isFinite(Date.parse(this.draft.occurred_at+"+07:00"));}
+  get catchTimeLabel0410(){return this.validCatchTime0410?this.catchDay.split("-").reverse().join("/")+" · "+this.catchHour:"Giờ lên cá chưa hợp lệ";}
+  get startClock0410(){return this.draft.start_clock0410??this.draft.start_hour+":"+this.draft.start_minute;}
+  get endClock0410(){return this.draft.end_clock0410??this.draft.end_hour+":"+this.draft.end_minute;}
+  get validEditClock0410(){return /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(this.startClock0410)&&/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(this.endClock0410)&&Date.parse(this.endValue+"+07:00")>Date.parse(this.startValue+"+07:00");}
+  get ringQuick0410(){return this.quickReward&&this.draft.kind==="ring";}
+  get quickGift0410(){return this.quickRewardRule?.gift_name||"";}
+  get quickSample0410(){const id=this.quickRewardRule?.sample_image_id||this.selectedClaimRule?.sample_image_id;return id?this.path+"/images/"+id:null;}
+  get catchLinkLabel0410(){return this.rewardCatchChoices.find(x=>x.value===String(this.draft.catch_id||""))?.label||"Báo cá mới";}
+  @action stepField0410(name,delta){const next=Math.max(1,Math.min(1000,(Number(this.draft[name])||1)+delta));this.changeField(name,{target:{type:"number",value:String(next)}});}
+
   @tracked manualEnd=false;
   @tracked billOpen=true;
   @tracked catchItem=null;
@@ -308,7 +338,7 @@ export default class SoraeManager extends Component {
   }
   get servicePicker(){return this.form?.op==="add_services";}
   get serviceGroups(){return [{...choice("","Tất cả"),tone:"blue"},...(this.data?.categories||[]).filter(c=>!this.embedded||c.active).map(c=>({...choice(c.id,c.name+(c.active?"":" · Ngừng bán")),tone:groupTone(c),inactive:!c.active}))].map(c=>({...c,selected:c.value===this.serviceGroup,css:"sm-btn-"+c.tone}));}
-  get serviceProducts(){return activeCatalog(this.data).filter(p=>(!this.serviceGroup||String(p.category_id)===this.serviceGroup)&&matches(this.serviceQuery,p.name,p.unit)).map(p=>({...p,quantity:this.cart[p.id]||0,priceLabel:money(p.price),none:!this.cart[p.id],total:money(p.price*(this.cart[p.id]||0)),tone:"sm-tone-"+groupTone(this.data.categories.find(c=>c.id===p.category_id))}));}
+  get serviceProducts(){return activeCatalog(this.data).filter(p=>(!this.serviceGroup||String(p.category_id)===this.serviceGroup)&&matches(this.serviceQuery,p.name,p.unit)).map(p=>({...p,quantity:this.cart[p.id]||0,priceLabel:money(p.price),none:!this.cart[p.id],total:money(p.price*(this.cart[p.id]||0)),icon:productIcon(p,this.data.categories.find(c=>c.id===p.category_id)),tone:"sm-tone-"+groupTone(this.data.categories.find(c=>c.id===p.category_id))}));}
   get cartViews(){return this.cartItems.map(r=>{const p=this.data.products.find(p=>String(p.id)===r.product_id);return {...r,name:p?.name,total:money(r.quantity*(p?.price||0))};});}
   @action searchServices(e){this.serviceQuery=e.target.value;}
   @action addProductToGroup(c){this.openForm("save_product",{category_id:c.id});}
@@ -318,9 +348,9 @@ export default class SoraeManager extends Component {
   get isReceive(){return this.form?.op==="receive";}
   get isClockEdit(){return this.form?.op==="edit_session";}
   get showClock(){return this.isReceive||this.isClockEdit;}
-  get startValue(){return this.draft.start_day+"T"+this.draft.start_hour+":"+this.draft.start_minute;}
+  get startValue(){return this.draft.start_day+"T"+(this.isClockEdit&&this.compact0410?this.startClock0410:this.draft.start_hour+":"+this.draft.start_minute);}
   get endValue(){
-    if(this.manualEnd||this.isClockEdit)return this.draft.end_day+"T"+this.draft.end_hour+":"+this.draft.end_minute;
+    if(this.manualEnd||this.isClockEdit)return this.draft.end_day+"T"+(this.isClockEdit&&this.compact0410?this.endClock0410:this.draft.end_hour+":"+this.draft.end_minute);
     const plan=this.activePlans.find(p=>String(p.id)===String(this.draft.plan_id));
     const ms=Date.parse(this.startValue+"+07:00");
     return Number.isFinite(ms)&&plan?localTime(ms+plan.minutes*60000):"";
@@ -473,20 +503,20 @@ export default class SoraeManager extends Component {
   get billFilters(){return [["all","Tất cả"],["active","Đang câu"],["due","Chưa thu"],["debt","Công nợ"],["paid","Đã thu đủ"]].map(([key,label])=>({key,label:this.billBoard?.counts?label+" ("+(this.billBoard.counts[key]||0)+")":label,selected:this.billFilter===key}));}
   get billSummary(){const b=this.billBoard;if(!b)return [];return [{label:"Chưa thu đang câu",value:money(b.active_due),tone:"sm-tone-amber"},{label:"Nợ lượt đã trả ô",value:money(b.debt),tone:"sm-tone-red"},{label:"Tổng phải thu lượt câu",value:money(b.active_due+b.debt),tone:"sm-tone-blue"}];}
   get manualDebtLabel(){return this.billBoard?.manual_debt?money(this.billBoard.manual_debt):null;}
-  get billRows(){return (this.billBoard?.rows||[]).map(v=>({...v,checked:this.billIds.includes(v.id),canPay:v.balance>0,actionLabel:v.status==="released"?"Thu nợ":"Thu tiền",stateLabel:v.status==="open"?"Đang câu":v.status==="released"?"Đã trả ô · còn nợ":"Đã tất toán",tone:v.balance===0?"sm-tone-green":v.status==="released"?"sm-tone-red":v.paid_amount>0?"sm-tone-blue":"sm-tone-amber",totalLabel:money(v.subtotal),paidLabel:money(v.paid_amount),creditLabel:money(v.award_credit+v.deposit_credit+v.fish_credit+v.debt_waiver+v.discount),balanceLabel:money(v.balance),time:stamp(v.started_at),detailOpen:this.billDetailId!==null&&String(this.billDetailId)===String(v.id)}));}
-  get billChosen(){return this.billRows.filter(v=>v.canPay&&v.checked);}
+  get billRows(){const today=this.billBoard?.today||localDate(new Date(this.now)),yesterday=this.billBoard?.yesterday||localDate(new Date(this.now-86400000));return (this.billBoard?.rows||[]).map(v=>{const day=localTime(v.closed_at||v.started_at).slice(0,10);return {...v,dayGroup0410:day===today?"today":v.status==="open"&&day!==today?"older_open":day===yesterday?"yesterday":"older",checked:this.billIds.includes(v.id),canPay:v.balance>0,actionLabel:v.status==="released"?"Thu nợ":"Thu tiền",stateLabel:v.status==="open"?"Đang câu":v.status==="released"?"Đã trả ô · còn nợ":"Đã tất toán",tone:v.balance===0?"sm-tone-green":v.status==="released"?"sm-tone-red":v.paid_amount>0?"sm-tone-blue":"sm-tone-amber",totalLabel:money(v.subtotal),paidLabel:money(v.paid_amount),creditLabel:money(v.award_credit+v.deposit_credit+v.fish_credit+v.debt_waiver+v.discount),balanceLabel:money(v.balance),time:stamp(v.started_at),detailOpen:this.billDetailId!==null&&String(this.billDetailId)===String(v.id)};});}
+  get billChosen(){return this.billVisible0410.filter(v=>v.canPay&&v.checked);}
   get billChosenTotal(){return money(this.billChosen.reduce((n,v)=>n+v.balance,0));}
   get billPayBlocked(){return this.locked||this.archived||this.billLoading||!this.billBoard||Number(this.billBoard.revision)!==Number(this.profile?.revision);}
   get billPrev(){return (this.billBoard?.page||1)>1;}
   get billNext(){return this.billBoard&&this.billBoard.page*50<this.billBoard.total;}
   clearBillDetail(){this.billDetailSeq++;this.billDetail=null;this.billDetailId=null;this.billDetailLoading=false;this.billDetailError="";}
-  clearBillBoard(){this.billSeq++;this.clearBillDetail();this.billPond="";this.billBoard=null;this.billIds=[];this.billFilter="all";this.billQuery="";this.billAppliedQuery="";this.billError="";this.billLoading=false;}
-  async syncBillBoard(){if(this.embedded||this.limitedStaff||!this.profile||!this.showSeats)return;if(this.billPond!==this.pondId){this.clearBillBoard();this.billPond=this.pondId;}if((!this.billLoading||this.billRequestedRevision!==this.profile.revision)&&(!this.billBoard||Number(this.billBoard.revision)!==Number(this.profile.revision)))await this.fetchBillBoard(this.billBoard?.page||1);}
+  clearBillBoard(){this.billSeq++;this.clearBillDetail();this.billPond="";this.billBoard=null;this.billIds=[];this.billYesterday0410=false;this.billFilter="all";this.billQuery="";this.billAppliedQuery="";this.billError="";this.billLoading=false;}
+  async syncBillBoard(){if(this.embedded||this.limitedStaff||!this.profile||!this.showSeats)return;if(this.billPond!==this.pondId){this.clearBillBoard();this.billPond=this.pondId;}if((!this.billLoading||this.billRequestedRevision!==this.profile.revision)&&(!this.billBoard||Number(this.billBoard.revision)!==Number(this.profile.revision)||this.billBoard.today&&this.billBoard.today!==localDate(new Date(this.now))))await this.fetchBillBoard(this.billBoard?.page||1);}
   async fetchBillBoard(page=1){
     if(this.embedded||this.limitedStaff||!this.profile||!this.showSeats)return;
     const seq=++this.billSeq,pond=this.pondId;
     this.billLoading=true;this.billRequestedRevision=this.profile.revision;this.billError="";
-    try{const b=await ajax(this.path+"/billing.json",{data:{page,filter:this.billFilter,q:this.billAppliedQuery}});
+    try{const b=await ajax(this.path+"/billing.json",{data:{page,filter:this.billFilter,q:this.billAppliedQuery,period:this.billPeriod0410}});
       if(!this.isDestroying&&seq===this.billSeq&&this.pondId===pond&&this.showSeats){
         const wasOpen=this.billDetailId;const changed=this.billBoard?.revision!==b.revision;this.billBoard=b;this.billIds=this.billIds.filter(id=>b.rows.some(v=>v.id===id&&v.balance>0));
         if(wasOpen!==null){if(!b.rows.some(v=>String(v.id)===String(wasOpen)))this.clearBillDetail();else if(changed)this.fetchBillDetail(wasOpen,1);}
@@ -499,8 +529,8 @@ export default class SoraeManager extends Component {
   @action billChangeFilter(filter){if(this.locked)return;this.billFilter=filter;this.billAppliedQuery=this.billQuery.trim();this.billIds=[];this.clearBillDetail();this.fetchBillBoard(1);}
   @action billPage(delta){if(this.locked)return;this.billIds=[];this.clearBillDetail();this.fetchBillBoard((this.billBoard?.page||1)+delta);}
   @action billReload(){if(!this.locked)this.fetchBillBoard(this.billBoard?.page||1);}
-  @action billCheck(id,e){if(this.billPayBlocked||!this.billRows.some(v=>v.id===id&&v.canPay))return;this.billIds=e.target.checked?[...new Set([...this.billIds,id])]:this.billIds.filter(x=>x!==id);}
-  @action billSelect(all){if(!this.billPayBlocked)this.billIds=all?this.billRows.filter(v=>v.canPay).map(v=>v.id):[];}
+  @action billCheck(id,e){if(this.billPayBlocked||!this.billVisible0410.some(v=>v.id===id&&v.canPay))return;this.billIds=e.target.checked?[...new Set([...this.billIds,id])]:this.billIds.filter(x=>x!==id);}
+  @action billSelect(all){if(!this.billPayBlocked)this.billIds=all?this.billVisible0410.filter(v=>v.canPay).map(v=>v.id):[];}
   @action openBillPay(row=null){if(this.billPayBlocked)return;const rows=row?[row]:this.billChosen;if(rows.length)this.openForm("batch_pay",rows);}
   @action async toggleBillDetail(id){
     if(this.billDetailId!==null&&String(this.billDetailId)===String(id)){this.clearBillDetail();return;}
@@ -533,7 +563,7 @@ export default class SoraeManager extends Component {
   get payerChoices(){const rows=[...new Map([...(this.data?.visits||[]),...this.payRows].map(v=>[v.id,v])).values()];return [choice("","Người khác / Không ghi tên"),...rows.map(v=>choice(v.id,(v.guest_name||"Khách lẻ")+" · Ô "+v.seat+" · #"+v.id))];}
   @action changePayAmount(id,e){if(!this.locked)this.draft={...this.draft,amounts:{...this.draft.amounts,[id]:e.target.value}};}
   @action payAll(){if(!this.locked)this.draft={...this.draft,amounts:Object.fromEntries(this.payRows.map(v=>[v.id,String(v.balance)]))};}
-  get saveBlocked(){return this.locked||this.imageBusy||(this.quickReward&&(!this.draft.reward_rule_id||!this.quickRewardRule))||(this.rewardForm&&this.rewardInvalid)||(this.servicePicker&&this.cartEmpty)||(this.bulkForm&&this.bulkBlocked)||(this.groupPayForm&&this.payInvalid)||(this.form?.op==="release_unpaid"&&!this.draft.confirm_unpaid)||(this.closingForm&&(!this.closingPreview||!this.draft.confirmed));}
+  get saveBlocked(){return this.locked||this.imageBusy||(this.compact0410&&this.timedCatch&&!this.validCatchTime0410)||(this.isClockEdit&&this.compact0410&&!this.validEditClock0410)||(this.quickReward&&(!this.draft.reward_rule_id||!this.quickRewardRule))||(this.rewardForm&&this.rewardInvalid)||(this.servicePicker&&this.cartEmpty)||(this.bulkForm&&this.bulkBlocked)||(this.groupPayForm&&this.payInvalid)||(this.form?.op==="release_unpaid"&&!this.draft.confirm_unpaid)||(this.closingForm&&(!this.closingPreview||!this.draft.confirmed));}
   get saveLabel(){return this.rewardForm?"Xác nhận tặng quà / Rung":this.servicePicker&&!this.embedded?"Lưu dịch vụ · "+this.cartTotal:this.isReceive?"Xác nhận nhận ô":this.groupPayForm?"Xác nhận thu "+this.payTotalLabel:this.bulkForm?"Xác nhận trả "+this.bulkSelected.length+" ô":this.closingForm?"Xác nhận chốt sổ":this.form?.op==="release_unpaid"?"Xác nhận trả ô chưa thanh toán":"Xác nhận lưu";}
   get bookingForm049(){return !this.embedded&&["book","book_calendar"].includes(this.form?.op);}
   get expenseForm049(){return !this.embedded&&["add_expense","add_income"].includes(this.form?.op);}
@@ -630,7 +660,7 @@ export default class SoraeManager extends Component {
 
   get extension(){return this.data?.extension||{};}
   get isOwner(){return this.extension.owner!==false;}
-  get settingsReady(){return this.extension.owner===true&&["0.4.6","0.4.7","0.4.8","0.4.9","0.4.9.1"].includes(this.extension.release)&&!!this.extension.enabled&&Array.isArray(this.extension.members)&&Array.isArray(this.extension.nav)&&Array.isArray(this.extension.quick);}
+  get settingsReady(){return this.extension.owner===true&&["0.4.6","0.4.7","0.4.8","0.4.9","0.4.9.1","0.4.10"].includes(this.extension.release)&&!!this.extension.enabled&&Array.isArray(this.extension.members)&&Array.isArray(this.extension.nav)&&Array.isArray(this.extension.quick);}
   get settingsLocked(){return this.locked||this.archived||!this.settingsReady;}
   get members(){return (this.extension.members||[]).map(r=>({...r,levelLabel:this.extension.levels?.[r.level]?.label||"Tùy chỉnh",permissionLabel:(r.permissions||[]).map(k=>k==="full_read"?"Xem toàn bộ":k==="operational_read"?"Xem ô đang hoạt động và bảng giá":operationNames[k]||k).join(" · ")||"Chưa cấp thao tác"}));}
   get memberLimit(){return this.members.length>=10;}
@@ -679,7 +709,7 @@ export default class SoraeManager extends Component {
   @action endLayoutDrag(){this.dragLayout=null;}
   @action dropLayout(r,e){e.preventDefault();const from=this.dragLayout;this.dragLayout=null;if(!from||this.settingsLocked||from.group!==r.group||from.id===r.id)return;const order=this.layoutRows.map(x=>x.id),i=order.indexOf(from.id),j=order.indexOf(r.id);if(i<0||j<0)return;order.splice(i,1);order.splice(j,0,from.id);this.extensionCommand("order_modules",{group:r.group,order});}
   canUseQuick(id){if(this.isOwner)return true;const p=this.extension.permissions||[];if(["report","weigh"].includes(id))return p.includes("record_catch")||p.includes("managed_catch");if(["buy","sell"].includes(id))return p.includes("fish_document");if(id==="history")return p.includes("full_read");if(["flip","ring"].includes(id))return p.includes("full_read")&&p.includes("managed_catch")&&p.includes("claim_reward");return p.includes(quickOp[id]);}
-  get customQuick(){return ["0.4.6","0.4.7","0.4.8","0.4.9","0.4.9.1"].includes(this.extension.release)||(!this.embedded&&(this.extension.owner===false||Object.keys(quickModule).some(k=>!["flip","ring"].includes(k)&&!this.moduleOn(quickModule[k]))||this.showFlip||this.showRing||this.quickOrder.map(r=>r.id).join()!==Object.keys(quickLabels).join()));}
+  get customQuick(){return ["0.4.6","0.4.7","0.4.8","0.4.9","0.4.9.1","0.4.10"].includes(this.extension.release)||(!this.embedded&&(this.extension.owner===false||Object.keys(quickModule).some(k=>!["flip","ring"].includes(k)&&!this.moduleOn(quickModule[k]))||this.showFlip||this.showRing||this.quickOrder.map(r=>r.id).join()!==Object.keys(quickLabels).join()));}
   get quickActions(){return this.quickPreview.filter(r=>!["buy","sell",...(this.embedded?[]:["weigh"])].includes(r.id)&&this.canUseQuick(r.id)&&(!this.embedded||(!["flip","ring"].includes(r.id)&&(r.id!=="reward"||this.currentProgramVisit)))).map(r=>({...r,label:this.embedded&&r.id==="reward"?"Rung / quà ngoài giải":r.label,tone:"sm-btn-"+quickTone[r.id],disabled:this.locked||this.archived||(!this.isOwner&&quickOp[r.id]&&!this.extension.permissions?.includes(quickOp[r.id]))||(r.id==="service"&&!this.orderReady)||(r.id==="extend"&&!this.receiveReady)||(r.id==="move"&&(!this.canMoveVisit||!this.moveChoices.length))||(r.id==="pay"&&!this.hasBalance)||(["report","weigh"].includes(r.id)&&!this.currentProgramVisit)}));}
   @action runQuick(id){if(id==="report"||id==="weigh")return this.openCatch();if(id==="history")return this.toggleHistory();if(id==="buy"||id==="sell")return this.openFish(id,true);if(id==="flip"||id==="ring"){if(this.visit?.tournament_active){this.error="Lượt đang liên kết giải; không ghi trùng cá.";return;}return this.openForm("quick_reward",{kind:id});}this.openForm(quickOp[id]);}
   @action async extensionCommand(op,payload){if(this.settingsLocked)return;if(this.form&&!window.confirm("Bỏ nội dung đang nhập?"))return;this.reset();this.pending=makeRequest(op,payload,this.profile.revision,newKey());await this.sendPending();}
@@ -962,6 +992,25 @@ export default class SoraeManager extends Component {
     }
     if(this.expenseForm049){const prize=["award","rung","gift"].includes(this.draft.category);
       rows=rows.map(r=>({...r,hidden:(["credit_amount","visit_id"].includes(r.name)&&!prize)||(r.name==="reference"&&!this.draft.tournament_id&&!prize),label:({category:"🏷 "+r.label,name:"📝 "+r.label,amount:"💰 "+r.label,payment_method:"💳 "+r.label,tournament_id:"🏆 "+r.label})[r.name]||r.label}));}
+    if(this.compact0410){
+      const op=f.op, q=this.quickReward, ring=this.ringQuick0410;
+      if(this.isClockEdit){
+        rows=rows.filter(r=>!["start_day","start_hour","start_minute","end_day","end_hour","end_minute"].includes(r.name));
+      }
+      if(q){
+        const order=ring?["fish_type_id","reward_rule_id","reward_quantity","ring_outcome","catch_id","method","quantity","grams","code","override_price","price_reason","note","deliver","confirmed"]:["fish_type_id","reward_rule_id","quantity","grams","catch_id","method","override_price","price_reason","note","deliver","confirmed"];
+        rows=rows.sort((a,b)=>(order.includes(a.name)?order.indexOf(a.name):99)-(order.includes(b.name)?order.indexOf(b.name):99));
+      }
+      rows=rows.map(r=>{
+        const optional=(q&&ring&&["quantity","grams","code"].includes(r.name)&&!(r.name==="grams"&&this.quickRewardRule?.schedule?.price_unit==="kg"))||
+          (!q&&this.timedCatch&&["species","note"].includes(r.name))||(this.rewardForm&&r.name==="note");
+        const pair=q?["fish_type_id","reward_rule_id","quantity","grams","catch_id","method","reward_quantity","ring_outcome"].includes(r.name):this.timedCatch?["quantity","grams"].includes(r.name):false;
+        const shortLabel=({fish_type_id:"🐟 Loại cá",catch_id:"↳ Liên kết cá",reward_rule_id:ring?"◇ Chọn khuyên":"↻ Giá lật vợt",method:"💳 Cách trả thưởng",grams:"Trọng lượng (kg)",ring_outcome:"Xử lý khuyên"})[r.name];
+        return {...r,label:(q||this.timedCatch)&&shortLabel?shortLabel:r.label,hidden:!!r.hidden||(optional&&!this.advanced&&!(r.name==="species"&&this.draft.species)&&!(r.name==="note"&&this.draft.note)),
+          compactClass:pair?"sm0410-half":"sm0410-wide",stepper:["quantity","reward_quantity"].includes(r.name)&&this.timedCatch,
+          rewardPresets:this.rewardForm&&r.name==="amount"};
+      });
+    }
     return rows.filter(r=>!this.timedCatch||r.name!=="occurred_at").map(r=>{const currency=r.type==="number"&&r.step!==0.001&&/(?:\(đ|đ\/kg|Tiền |giá bán|Tổng thỏa thuận|Thu mua|Bán thị trường|Bán lẻ)/i.test(r.label)&&!/Mã lượt/.test(r.label);return {...r,currency,key:f.key+":"+r.name,value:currency&&this.draft[r.name]!==""&&this.draft[r.name]!=null?Number(this.draft[r.name]).toLocaleString("en-US",{maximumFractionDigits:0}):this.draft[r.name]??"",step:r.step??(r.type==="datetime-local"?60:1),isCheckbox:r.type==="checkbox",isSelect:r.type==="select",isTextarea:r.type==="textarea",options:(r.options||[]).map(o=>({...o,selected:String(this.draft[r.name]??"")===String(o.value)}))};});
   }
 
@@ -1109,7 +1158,7 @@ export default class SoraeManager extends Component {
       default:return;
     }
     if(!this.embedded&&["book","book_calendar"].includes(op)){const a=d.arrival_at||localTime(this.now);d={...d,arrival_day:a.slice(0,10),arrival_clock:a.slice(11,16),manual_booking_end:false,booking_end_day:a.slice(0,10),booking_end_clock:a.slice(11,16)};}
-    this.cart={};this.serviceGroup="";this.serviceQuery="";this.advanced=false;this.manualEnd=false;this.reportAfterReceive=false;this.proofImages=[];this.draft=d;this.form=form;if(op==="quick_reward")this.refreshRewardOptions();if(op==="fish_document")this.fishRows=[this.newFishRow()];
+    this.cart={};this.serviceGroup="";this.serviceQuery="";this.advanced=false;this.proofExpanded0410=false;this.timeExpanded0410=false;this.cartExpanded0410=false;this.manualEnd=false;this.reportAfterReceive=false;this.proofImages=[];this.draft=d;this.form=form;if(op==="quick_reward")this.refreshRewardOptions();if(op==="fish_document")this.fishRows=[this.newFishRow()];
     requestAnimationFrame(()=>{const el=document.querySelector(".sm-form");if(this.overlayForm)el?.querySelector("button:not(:disabled)")?.focus();else el?.scrollIntoView({block:"start",behavior:"smooth"});});
   }
   @action changeField(key,e){
@@ -1184,7 +1233,7 @@ export default class SoraeManager extends Component {
     if(op==="customer_debt_adjust"&&!window.confirm("Điều chỉnh dư nợ không phát sinh thu tiền. Tiếp tục?"))return;
     if(op==="close_day"&&!this.closingPreview){this.error="Xem trước số liệu ngày chốt.";return;}
 
-    if(this.showClock){payload.started_at=this.startValue;payload.ends_at=this.endValue;
+    if(this.showClock){payload.started_at=this.startValue;payload.ends_at=this.endValue;delete payload.start_clock0410;delete payload.end_clock0410;
       if(!(Date.parse(payload.ends_at+"+07:00")>Date.parse(payload.started_at+"+07:00"))){this.error="Giờ hết ca phải sau giờ nhận ô.";return;}}
     if(op==="edit_guest"&&String(this.visit?.customer_id||"")!==String(payload.customer_id||"")){
       if(!window.confirm("Đổi liên kết khách quen cho lượt này? Hóa đơn và công nợ đi theo lượt."))return;
@@ -1249,7 +1298,7 @@ export default class SoraeManager extends Component {
 
       {{#if this.form}}
         {{#if this.overlayForm}}<div class="sm-modal-backdrop" aria-hidden="true"></div>{{/if}}
-        <form class="sm-panel sm-form {{if this.showClock "sm-clock-form"}} {{this.formClass}} {{this.formStyle049}}" role={{if this.overlayForm "dialog"}} aria-modal={{if this.overlayForm "true"}} aria-label={{this.formTitle}} {{on "keydown" this.formKeyDown}} {{on "submit" this.save}}>
+        <form class="sm-panel sm-form {{if this.showClock "sm-clock-form"}} {{this.formClass}} {{this.formStyle049}} {{this.compactStyle0410}}" role={{if this.overlayForm "dialog"}} aria-modal={{if this.overlayForm "true"}} aria-label={{this.formTitle}} {{on "keydown" this.formKeyDown}} {{on "submit" this.save}}>
           <div class="sm-title"><h2>{{this.formTitle}}</h2><button type="button" class="btn" disabled={{this.locked}} {{on "click" this.closeForm}}>Đóng</button></div>
           {{#if this.overlayForm}}{{#if this.error}}<div class="sm-error" role="alert">{{this.error}}</div>{{/if}}{{#if this.pending}}<button type="button" class="btn btn-primary sm-full" disabled={{this.busy}} {{on "click" this.retry}}>Gửi lại cùng yêu cầu</button>{{/if}}{{/if}}
           {{#if this.releaseUnpaidForm}}<div class="sm-alert"><strong>Ô {{this.selected}} · {{if this.visit.guest_name this.visit.guest_name "Khách lẻ"}}</strong><p>Giữ công nợ: {{this.balanceLabel}} · Không ghi nhận thu tiền.</p></div>{{/if}}
@@ -1290,17 +1339,21 @@ export default class SoraeManager extends Component {
               <div class="sm-order-visit"><strong>Ô {{this.selected}} · {{if this.visit.guest_name this.visit.guest_name "Khách lẻ"}}</strong><small>Nhận {{this.visitStart}} · Hết ca {{this.visitEnd}}</small></div>
               <input type="search" aria-label="Tìm sản phẩm dịch vụ" placeholder="Tìm tên sản phẩm..." value={{this.serviceQuery}} {{on "input" this.searchServices}} />
               <div class="sm-groups">{{#each this.serviceGroups key="value" as |g|}}<button type="button" class="btn {{g.css}} {{if g.selected "sm-group-selected"}}" aria-pressed={{g.selected}} disabled={{g.inactive}} {{on "click" (fn this.setGroup g.value)}}>{{g.label}}</button>{{/each}}</div>
-              <div class="sm-service-products">{{#each this.serviceProducts key="id" as |p|}}<div class="sm-row sm-service-product {{p.tone}}"><div><strong>{{p.name}}</strong><small>{{p.priceLabel}} / {{p.unit}}</small><b>{{p.total}}</b></div><button type="button" class="btn sm-btn-red" disabled={{p.none}} aria-label="Bớt {{p.name}}" {{on "click" (fn this.adjustProduct p.id -1)}}>−</button><b>{{p.quantity}}</b><button type="button" class="btn sm-btn-green" aria-label="Thêm {{p.name}}" {{on "click" (fn this.adjustProduct p.id 1)}}>+</button></div>{{else}}<p>Không có sản phẩm đang bán phù hợp.</p>{{/each}}</div>
-              <div class="sm-cart-summary"><h4>Đã chọn ({{this.cartItems.length}} loại)</h4>{{#each this.cartViews key="product_id" as |p|}}<div class="sm-row"><span>{{p.quantity}} × {{p.name}}</span><b>{{p.total}}</b></div>{{else}}<small>Chưa chọn dịch vụ.</small>{{/each}}</div>
-              <div class="sm-total sm-service-total"><span>Tổng tiền dịch vụ</span><strong>{{this.cartTotal}}</strong></div>
+              <div class="sm-service-products">{{#each this.serviceProducts key="id" as |p|}}<div class="sm-row sm-service-product {{p.tone}}"><div><strong>{{p.icon}} {{p.name}}</strong><small>{{p.priceLabel}} / {{p.unit}}</small>{{#unless p.none}}<b>{{p.total}}</b>{{/unless}}</div><button type="button" class="btn sm-btn-red" disabled={{p.none}} aria-label="Bớt {{p.name}}" {{on "click" (fn this.adjustProduct p.id -1)}}>−</button><b>{{p.quantity}}</b><button type="button" class="btn sm-btn-green" aria-label="Thêm {{p.name}}" {{on "click" (fn this.adjustProduct p.id 1)}}>+</button></div>{{else}}<p>Không có sản phẩm đang bán phù hợp.</p>{{/each}}</div>
+              <div class="sm-cart-summary"><button type="button" class="btn sm0410-disclosure" aria-expanded={{this.cartExpanded0410}} {{on "click" this.toggleCart0410}}>{{if this.cartExpanded0410 "▾" "▸"}} Đã chọn ({{this.cartItems.length}} loại)</button><div hidden={{unless this.cartExpanded0410 true}}>{{#each this.cartViews key="product_id" as |p|}}<div class="sm-row"><span>{{p.quantity}} × {{p.name}}</span><b>{{p.total}}</b></div>{{else}}<small>Chưa chọn dịch vụ.</small>{{/each}}</div></div>
             </div>{{/if}}{{/if}}
             {{#if this.rewardForm}}<div class="sm-wide sm-order-visit"><strong>Ô {{this.selected}} · {{if this.visit.guest_name this.visit.guest_name "Khách lẻ"}}</strong><small>Còn phải thu {{this.balanceLabel}}</small></div>{{/if}}
             {{#if this.showPicker}}<label>{{if this.productPicker "Tìm sản phẩm" "Tìm khách quen"}}<input type="search" value={{this.pickerQuery}} {{on "input" this.searchPicker}} /></label>{{/if}}
-            {{#if this.bookingForm049}}<div class="sm-wide sm049-form-banner sm-tone-blue"><strong>📅 Đặt trước / giữ ô</strong><small>Giữ ô nhanh không thu cọc; đặt theo lịch sử dụng giá ca đã chọn.</small></div>{{/if}}{{#if this.quickReward}}<div class="sm-wide sm049-form-banner sm-tone-teal"><strong>Ô {{this.selected}} · {{if this.visit.guest_name this.visit.guest_name "Khách lẻ"}}</strong><small>Chọn loại cá và bảng giá áp dụng. Còn phải thu {{this.balanceLabel}}</small><button type="button" class="btn sm-btn-gray" {{on "click" this.toggleAdvanced}}>{{if this.advanced "− Thu gọn ghi chú / đổi giá" "+ Ghi chú / đổi giá"}}</button></div>{{/if}}{{#if this.editingCatch}}<small class="sm-wide">Sửa đúng báo cá cũ. Đổi ô hoặc giờ chỉ khi xác định được lượt câu tương ứng; dữ liệu thưởng/tồn đã xử lý được bảo vệ.</small>{{/if}}{{#each this.fields key="key" as |f|}}
+            {{#if this.bookingForm049}}<div class="sm-wide sm049-form-banner sm-tone-blue"><strong>📅 Đặt trước / giữ ô</strong><small>Giữ ô nhanh không thu cọc; đặt theo lịch sử dụng giá ca đã chọn.</small></div>{{/if}}{{#if this.quickReward}}<div class="sm-wide sm049-form-banner sm-tone-teal"><strong>Ô {{this.selected}} · {{if this.visit.guest_name this.visit.guest_name "Khách lẻ"}}</strong><small>Còn thu {{this.balanceLabel}}</small>{{#unless this.compact0410}}<button type="button" class="btn sm-btn-gray" {{on "click" this.toggleAdvanced}}>{{if this.advanced "− Thu gọn ghi chú / đổi giá" "+ Ghi chú / đổi giá"}}</button>{{/unless}}</div>{{/if}}{{#if this.editingCatch}}<small class="sm-wide">Sửa đúng báo cá cũ. Đổi ô hoặc giờ chỉ khi xác định được lượt câu tương ứng; dữ liệu thưởng/tồn đã xử lý được bảo vệ.</small>{{/if}}{{#if this.isClockEdit}}{{#if this.compact0410}}
+              <div class="sm-wide sm0410-timepair sm-tone-blue"><strong>◷ Nhận ô</strong><label>Ngày<input type="date" required value={{this.draft.start_day}} {{on "input" (fn this.changeField "start_day")}} /></label><label>Giờ (24h)<input type="text" required pattern="(?:[01][0-9]|2[0-3]):[0-5][0-9]" maxlength="5" value={{this.startClock0410}} {{on "input" (fn this.changeField "start_clock0410")}} /></label></div>
+              <div class="sm-wide sm0410-timepair sm-tone-amber"><strong>◷ Hết ca</strong><label>Ngày<input type="date" required value={{this.draft.end_day}} {{on "input" (fn this.changeField "end_day")}} /></label><label>Giờ (24h)<input type="text" required pattern="(?:[01][0-9]|2[0-3]):[0-5][0-9]" maxlength="5" value={{this.endClock0410}} {{on "input" (fn this.changeField "end_clock0410")}} /></label></div>
+            {{/if}}{{/if}}
+            {{#if this.compact0410}}{{#unless this.servicePicker}}{{#unless this.isClockEdit}}<button type="button" class="btn sm-wide sm0410-disclosure" aria-expanded={{this.advanced}} {{on "click" this.toggleAdvanced}}>{{if this.advanced "▾" "▸"}} {{if this.quickReward "Thông tin bổ sung / đổi giá" "Ghi chú tùy chọn"}}</button>{{/unless}}{{/unless}}{{/if}}
+            {{#each this.fields key="key" as |f|}}
               {{#if f.isCheckbox}}
-                <label class="sm-check" hidden={{f.hidden}}><input type="checkbox" data-sm-field={{f.name}} checked={{f.value}} {{on "change" (fn this.changeField f.name)}} />{{f.label}}</label>
+                <label class="sm-check {{f.compactClass}}" hidden={{f.hidden}}><input type="checkbox" data-sm-field={{f.name}} checked={{f.value}} {{on "change" (fn this.changeField f.name)}} />{{f.label}}</label>
               {{else}}
-                <label hidden={{f.hidden}}>{{f.label}}
+                <label class={{f.compactClass}} hidden={{f.hidden}}>{{f.label}}
                   {{#if f.isSelect}}
                     <select data-sm-field={{f.name}} required={{unless f.hidden f.required}} value={{f.value}} {{on "change" (fn this.changeField f.name)}}>
                       {{#each f.options key="value" as |o|}}<option value={{o.value}} selected={{o.selected}}>{{o.label}}</option>{{/each}}
@@ -1308,18 +1361,19 @@ export default class SoraeManager extends Component {
                   {{else if f.isTextarea}}
                     <textarea data-sm-field={{f.name}} rows="2" maxlength={{f.max}} value={{f.value}} {{on "input" (fn this.changeField f.name)}}></textarea>
                   {{else}}
-                    {{#if f.currency}}<input data-sm-field={{f.name}} type="text" inputmode="numeric" value={{f.value}} required={{unless f.hidden f.required}} {{on "input" (fn this.changeMoney f.name)}} />{{else}}<input data-sm-field={{f.name}} type={{f.type}} value={{f.value}} required={{unless f.hidden f.required}} min={{f.min}} max={{f.max}} maxlength={{f.max}} step={{f.step}} {{on "input" (fn this.changeField f.name)}} />{{/if}}
+                    {{#if f.stepper}}<div class="sm0410-step"><button type="button" class="btn" aria-label="Giảm số lượng" {{on "click" (fn this.stepField0410 f.name -1)}}>−</button><input data-sm-field={{f.name}} type="number" value={{f.value}} required={{unless f.hidden f.required}} min={{f.min}} max={{f.max}} step="1" {{on "input" (fn this.changeField f.name)}} /><button type="button" class="btn sm-btn-green" aria-label="Tăng số lượng" {{on "click" (fn this.stepField0410 f.name 1)}}>+</button></div>{{else if f.currency}}<input data-sm-field={{f.name}} type="text" inputmode="numeric" value={{f.value}} required={{unless f.hidden f.required}} {{on "input" (fn this.changeMoney f.name)}} />{{else}}<input data-sm-field={{f.name}} type={{f.type}} value={{f.value}} required={{unless f.hidden f.required}} min={{f.min}} max={{f.max}} maxlength={{f.max}} step={{f.step}} {{on "input" (fn this.changeField f.name)}} />{{/if}}
                   {{/if}}
                 </label>
+                {{#if f.rewardPresets}}<div class="sm-wide sm0410-presets">{{#each this.rewardQuick key="value" as |r|}}<button type="button" class="btn sm-btn-purple" {{on "click" (fn this.setRewardAmount r.value)}}>{{r.label}}</button>{{/each}}</div>{{/if}}
               {{/if}}
             {{/each}}
             {{#if this.bookingForm049}}{{#if this.draft.plan_id}}{{#unless this.draft.manual_booking_end}}<div class="sm-wide sm049-form-banner sm-tone-green">🕒 Hết ca dự kiến: {{this.bookingEndEstimate}}</div>{{/unless}}{{/if}}{{/if}}
-            {{#if this.isClockEdit}}<div class="sm-wide sm-toolbar"><strong>Thời lượng {{this.editDuration}}</strong><button type="button" class="btn sm-btn-amber" {{on "click" (fn this.shiftTime "end" -30)}}>−30p</button><button type="button" class="btn sm-btn-blue" {{on "click" (fn this.shiftTime "end" 15)}}>+15p</button><button type="button" class="btn sm-btn-blue" {{on "click" (fn this.shiftTime "end" 30)}}>+30p</button><button type="button" class="btn sm-btn-blue" {{on "click" (fn this.shiftTime "end" 60)}}>+60p</button></div>{{/if}}
-            {{#if this.timedCatch}}<div class="sm-wide sm-toolbar"><label>Ngày lên cá<input type="date" required value={{this.catchDay}} {{on "input" this.catchDate}} /></label><label>Giờ (24h, HH:mm)<input type="text" inputmode="text" pattern="(?:[01][0-9]|2[0-3]):[0-5][0-9]" required maxlength="5" placeholder="14:30" value={{this.catchHour}} {{on "input" this.catchClock}} /></label><button type="button" class="btn sm-btn-blue" {{on "click" (fn this.shiftTime "now" 0)}}>Hiện tại</button><button type="button" class="btn sm-btn-blue" {{on "click" (fn this.shiftTime "catch" -5)}}>−5p</button><button type="button" class="btn sm-btn-blue" {{on "click" (fn this.shiftTime "catch" -10)}}>−10p</button><button type="button" class="btn sm-btn-blue" {{on "click" (fn this.shiftTime "catch" -15)}}>−15p</button><button type="button" class="btn sm-btn-blue" {{on "click" (fn this.shiftTime "catch" -30)}}>−30p</button></div>{{/if}}
-            {{#if this.quickReward}}<small class="sm-wide">{{this.rewardOptionsState}}</small><div class="sm-wide sm-report-grid"><div class="sm-tone-purple"><span>Tổng dự kiến</span><strong>{{this.quickRewardSummary.total}}</strong></div><div class="sm-tone-teal"><span>Cấn dự kiến</span><strong>{{this.quickRewardSummary.credit}}</strong></div><div class="sm-tone-amber"><span>Còn phải trả dự kiến</span><strong>{{this.quickRewardSummary.remaining}}</strong></div></div><small class="sm-wide">Máy chủ kiểm tra mức giá và thời điểm; dư thưởng không tự ghi thực chi.</small>{{/if}}
-            {{#if this.proofForm}}<div class="sm-wide sm047-proof"><label class="sm048-camera">📷 Chụp ảnh (tùy chọn)<input type="file" accept="image/*" capture="environment" {{on "change" this.chooseProof}} /></label><label>📎 {{if this.avatarForm "Ảnh đại diện (tùy chọn)" (if this.ringPhotoForm "Ảnh mẫu khuyên (tùy chọn)" "Ảnh chứng từ (tùy chọn)")}}<input type="file" accept="image/*" multiple={{unless this.avatarForm true}} {{on "change" this.chooseProof}} /></label>{{#if this.imageBusy}}<p>Đang xử lý ảnh…</p>{{/if}}{{#if this.ringPhotoForm}}{{#if this.ringSample}}<img class="sm049-ring-photo" src={{this.ringSample}} alt="Ảnh khuyên hiện tại" />{{/if}}{{/if}}{{#if this.avatarForm}}{{#if this.currentAvatar}}<img class="sm047-avatar" src={{this.currentAvatar}} alt="Ảnh hiện tại" />{{/if}}{{/if}}{{#each this.proofImages key="key" as |img|}}<div class="sm047-thumb"><img src={{img.url}} alt="Ảnh chờ lưu" /><button type="button" class="btn sm-btn-red" {{on "click" (fn this.removeProof img.key)}}>Bỏ</button></div>{{/each}}</div>{{/if}}
+            {{#if this.isClockEdit}}<div class="sm-wide sm0410-timebox"><strong>Thời lượng {{this.editDuration}}</strong>{{#if this.compact0410}}<button type="button" class="btn sm0410-disclosure" aria-expanded={{this.timeExpanded0410}} {{on "click" this.toggleTime0410}}>{{if this.timeExpanded0410 "▾" "▸"}} Chỉnh nhanh</button>{{/if}}<div class="sm-toolbar" hidden={{if this.compact0410 (unless this.timeExpanded0410 true)}}><button type="button" class="btn sm-btn-amber" {{on "click" (fn this.shiftTime "end" -30)}}>−30p</button><button type="button" class="btn sm-btn-blue" {{on "click" (fn this.shiftTime "end" 15)}}>+15p</button><button type="button" class="btn sm-btn-blue" {{on "click" (fn this.shiftTime "end" 30)}}>+30p</button><button type="button" class="btn sm-btn-blue" {{on "click" (fn this.shiftTime "end" 60)}}>+60p</button></div></div>{{/if}}
+            {{#if this.timedCatch}}<div class="sm-wide sm0410-timebox">{{#if this.compact0410}}<div class="sm-row"><span>◷ {{this.catchTimeLabel0410}}</span><button type="button" class="btn sm-btn-gray" aria-expanded={{this.timeExpanded0410}} {{on "click" this.toggleTime0410}}>✎ Sửa giờ</button></div>{{/if}}<div class="sm-toolbar" hidden={{if this.compact0410 (unless this.timeExpanded0410 true)}}><label>Ngày lên cá<input type="date" required value={{this.catchDay}} {{on "input" this.catchDate}} /></label><label>Giờ (24h, HH:mm)<input type="text" inputmode="text" pattern="(?:[01][0-9]|2[0-3]):[0-5][0-9]" required maxlength="5" placeholder="14:30" value={{this.catchHour}} {{on "input" this.catchClock}} /></label><button type="button" class="btn sm-btn-blue" {{on "click" (fn this.shiftTime "now" 0)}}>Hiện tại</button><button type="button" class="btn sm-btn-blue" {{on "click" (fn this.shiftTime "catch" -5)}}>−5p</button><button type="button" class="btn sm-btn-blue" {{on "click" (fn this.shiftTime "catch" -10)}}>−10p</button><button type="button" class="btn sm-btn-blue" {{on "click" (fn this.shiftTime "catch" -15)}}>−15p</button><button type="button" class="btn sm-btn-blue" {{on "click" (fn this.shiftTime "catch" -30)}}>−30p</button></div></div>{{/if}}
+            {{#if this.quickReward}}<small class="sm-wide">{{this.rewardOptionsState}}</small><div class="sm-wide sm-report-grid sm0410-reward-summary">{{#if this.quickSample0410}}<div class="sm-tone-purple"><img class="sm049-ring-photo" src={{this.quickSample0410}} alt="Ảnh khuyên" /><span>{{if this.quickGift0410 "Quà hiện vật" "Ảnh mẫu khuyên"}}</span>{{#if this.quickGift0410}}<strong>{{this.quickGift0410}}</strong>{{/if}}</div>{{else if this.quickGift0410}}<div class="sm-tone-purple"><span>Quà hiện vật</span><strong>{{this.quickGift0410}}</strong></div>{{/if}}<div class="sm-tone-purple"><span>Tổng dự kiến</span><strong>{{this.quickRewardSummary.total}}</strong></div><div class="sm-tone-teal"><span>Cấn dự kiến</span><strong>{{this.quickRewardSummary.credit}}</strong></div><div class="sm-tone-amber"><span>{{if this.quickPayout0410.hasPayout "Hồ trả khách (dự kiến)" "Hồ phải trả khách"}}</span><strong>{{this.quickPayout0410.payout}}</strong></div><div class="sm-tone-blue"><span>Khách còn phải trả</span><strong>{{this.quickPayout0410.afterDue}}</strong></div></div><small class="sm-wide">Máy chủ kiểm tra mức giá và thời điểm; dư thưởng không tự ghi thực chi.</small>{{/if}}
+            {{#if this.proofForm}}<div class="sm-wide sm047-proof">{{#if this.compact0410}}<button type="button" class="btn sm0410-disclosure" aria-expanded={{this.proofExpanded0410}} {{on "click" this.toggleProof0410}}>{{if this.proofExpanded0410 "▾" "▸"}} 📎 Ảnh tùy chọn ({{this.proofImages.length}})</button>{{/if}}<div hidden={{if this.compact0410 (unless this.proofExpanded0410 true)}}><label class="sm048-camera">📷 Chụp ảnh (tùy chọn)<input type="file" accept="image/*" capture="environment" {{on "change" this.chooseProof}} /></label><label>📎 {{if this.avatarForm "Ảnh đại diện (tùy chọn)" (if this.ringPhotoForm "Ảnh mẫu khuyên (tùy chọn)" "Ảnh chứng từ (tùy chọn)")}}<input type="file" accept="image/*" multiple={{unless this.avatarForm true}} {{on "change" this.chooseProof}} /></label>{{#if this.imageBusy}}<p>Đang xử lý ảnh…</p>{{/if}}{{#if this.ringPhotoForm}}{{#if this.ringSample}}<img class="sm049-ring-photo" src={{this.ringSample}} alt="Ảnh khuyên hiện tại" />{{/if}}{{/if}}{{#if this.avatarForm}}{{#if this.currentAvatar}}<img class="sm047-avatar" src={{this.currentAvatar}} alt="Ảnh hiện tại" />{{/if}}{{/if}}{{#each this.proofImages key="key" as |img|}}<div class="sm047-thumb"><img src={{img.url}} alt="Ảnh chờ lưu" /><button type="button" class="btn sm-btn-red" {{on "click" (fn this.removeProof img.key)}}>Bỏ</button></div>{{/each}}</div></div>{{/if}}
             {{#if this.rewardForm}}{{#unless this.rewardGift}}<div class="sm-wide">
-              <div class="sm-toolbar">{{#each this.rewardQuick key="value" as |r|}}<button type="button" class="btn sm-btn-purple" {{on "click" (fn this.setRewardAmount r.value)}}>{{r.label}}</button>{{/each}}</div>
+              {{#unless this.compact0410}}<div class="sm-toolbar">{{#each this.rewardQuick key="value" as |r|}}<button type="button" class="btn sm-btn-purple" {{on "click" (fn this.setRewardAmount r.value)}}>{{r.label}}</button>{{/each}}</div>{{/unless}}
               <div class="sm-report-grid"><div class="sm-tone-purple"><span>Cấn trừ hóa đơn</span><strong>{{this.rewardCreditLabel}}</strong></div><div class="sm-tone-amber"><span>{{this.rewardCashTitle}}</span><strong>{{this.rewardCashLabel}}</strong></div><div class="sm-tone-green"><span>Còn phải thu sau khi tặng</span><strong>{{this.rewardRemainingLabel}}</strong></div></div>
               {{#if this.rewardNeedsPayout}}<p class="sm-alert">{{if this.rewardDeferred "Phần chênh lệch lưu công nợ hồ phải trả khách; chưa ghi thực chi." "Xác nhận đã trả phần chênh lệch cho cần thủ."}}</p>{{/if}}
               <label class="sm-check"><input type="checkbox" checked={{this.draft.confirmed}} {{on "change" (fn this.changeField "confirmed")}} />{{if this.rewardDeferred "Xác nhận ghi thưởng và phần đã cấn trừ; tiền chưa trả vẫn là công nợ" "Xác nhận đã trao tiền / cấn trừ theo số liệu trên"}}</label>
@@ -1405,7 +1459,7 @@ export default class SoraeManager extends Component {
                       {{#if this.fishSaleLines.length}}<h4>🐟 Bán lẻ cá</h4>{{#each this.fishSaleLines key="id" as |l|}}<div class="sm-row"><span>{{l.name}}</span><b>{{l.total}}</b></div>{{/each}}{{/if}}
                     {{/if}}
                     {{#unless this.embedded}}{{#if this.visitRewardRows.length}}<div class="sm048-reward-invoice"><h4>🎁 Rung / Quà / Lật vợt / Khuyên</h4>{{#each this.visitRewardRows key="id" as |r|}}<div class="sm-row"><div><strong>{{r.name}}</strong><small>{{r.time}}</small>{{#each r.images key="id" as |img|}}<a href={{img.url}} target="_blank" rel="noopener noreferrer">📎 Ảnh</a>{{/each}}{{#if r.gift}}<small>Quà hiện vật</small>{{else if r.claim_id}}<small>{{r.gift_name}} · Còn phải trả {{r.balanceLabel}}</small>{{else}}<small>Cấn {{r.creditLabel}} · Thực trả {{r.paidLabel}}</small>{{/if}}</div>{{#if r.canSettle}}<button type="button" class="btn sm-btn-purple" disabled={{this.locked}} {{on "click" (fn this.payVisitReward r)}}>Trao / trả</button>{{else}}{{#unless r.claim_id}}{{#unless r.gift}}<b>{{r.amountLabel}}</b>{{/unless}}{{/unless}}{{/if}}</div>{{/each}}</div>{{/if}}{{/unless}}
-                    <div class="sm-fin-summary">
+                    <div class="sm-fin-summary {{unless this.embedded 'sm0410-fin-summary'}}">
                       <div class="sm-row sm-fin-total"><span>Tổng hóa đơn</span><b>{{this.selectedTotal}}</b></div>
                       <div class="sm-row sm-fin-paid"><span>Đã thu · {{this.paymentState}}</span><b>{{this.paidLabel}}</b></div>
                       <div class="sm-row sm-fin-credit"><span>Cấn trừ thưởng</span><b>{{this.awardCreditLabel}}</b></div>
@@ -1414,8 +1468,8 @@ export default class SoraeManager extends Component {
                       {{#unless this.embedded}}{{#if this.activeRewardMetrics.length}}<div class="sm-report-grid">{{#each this.activeRewardMetrics key="label" as |r|}}<div class="sm-tone-purple"><span>{{r.label}}</span><strong>{{r.value}}</strong></div>{{/each}}</div>{{/if}}{{/unless}}
                       <div class="sm-total {{if this.hasBalance "sm-due" "sm-settled"}}"><span>Còn phải thu</span><strong>{{this.balanceLabel}}</strong></div>{{#if this.visitRewardDue}}<div class="sm-total sm-due"><span>Hồ phải trả khách</span><strong>{{this.visitRewardDueLabel}}</strong></div>{{/if}}
                     </div>
-                    {{#if this.hasBalance}}<button type="button" class="btn btn-primary sm-full sm-btn-green" disabled={{this.locked}} {{on "click" (fn this.openForm "pay" null)}}>▣ Khách thanh toán (giữ ô)</button>{{/if}}
-                    <div class="sm-end-actions"><h4>↪ Thao tác kết thúc lượt</h4><button type="button" class="btn btn-primary sm-full sm-btn-green" disabled={{this.locked}} {{on "click" (fn this.openForm "checkout" null)}}>✓ Thanh toán &amp; trả ô</button><button type="button" class="btn sm-full sm-btn-red" disabled={{this.locked}} {{on "click" (fn this.openForm "cancel_visit" null)}}>Hủy lượt chưa thu</button>{{#if this.hasBalance}}<button type="button" class="btn sm-full sm-btn-amber" disabled={{this.locked}} {{on "click" (fn this.openForm "release_unpaid" null)}}>↪ Trả ô chưa thanh toán</button>{{/if}}</div>
+                    <div class="{{unless this.embedded 'sm0410-end-grid'}}">{{#if this.hasBalance}}<button type="button" class="btn btn-primary sm-full sm-btn-green" disabled={{this.locked}} {{on "click" (fn this.openForm "pay" null)}}>▣ {{if this.embedded "Khách thanh toán (giữ ô)" "Thanh toán giữ ô"}}</button>{{/if}}
+                    <div class="sm-end-actions"><h4>↪ Thao tác kết thúc lượt</h4><button type="button" class="btn btn-primary sm-full sm-btn-green" disabled={{this.locked}} {{on "click" (fn this.openForm "checkout" null)}}>✓ Thanh toán &amp; trả ô</button><button type="button" class="btn sm-full sm-btn-red" disabled={{this.locked}} {{on "click" (fn this.openForm "cancel_visit" null)}}>✕ Hủy lượt chưa thu</button>{{#if this.hasBalance}}<button type="button" class="btn sm-full sm-btn-amber" disabled={{this.locked}} {{on "click" (fn this.openForm "release_unpaid" null)}}>↪ Trả ô chưa thanh toán</button>{{/if}}</div></div>
                   </div>
                   {{#if this.historyOpen}}
                     {{#if this.embedded}}
@@ -1452,7 +1506,7 @@ export default class SoraeManager extends Component {
                         {{/if}}
                         {{#unless this.historyIsAll}}{{#if this.visibleCatches.length}}<details><summary>Quản lý cá đã báo</summary>{{#each this.visibleCatches key="id" as |r|}}<div class="sm-row {{if r.voided_at "sm-void"}}"><span>{{r.label}} {{r.species}}</span>{{#unless r.voided_at}}<button type="button" class="btn sm-btn-red" disabled={{this.locked}} {{on "click" (fn this.historyVoidCatch r)}}>Hủy</button>{{/unless}}</div>{{/each}}</details>{{/if}}{{/unless}}
                       </section>{{/if}}
-              <section class="sm-panel sm-billing" aria-label="Thanh toán và công nợ">
+              <section class="sm-panel sm-billing sm0410-billing" aria-label="Thanh toán và công nợ">
                 <div class="sm-title"><h2>Thanh toán &amp; công nợ</h2><button type="button" class="btn btn-small sm-btn-blue" disabled={{this.locked}} {{on "click" this.billReload}}>Tải lại</button></div>
                 {{#if this.billError}}<p class="sm-error" role="alert">{{this.billError}}</p>{{/if}}
                 {{#if this.billBoard}}
@@ -1462,13 +1516,16 @@ export default class SoraeManager extends Component {
                   <div class="sm-toolbar sm-bill-filters">{{#each this.billFilters key="key" as |f|}}<button type="button" class="btn {{if f.selected "sm-btn-blue"}}" aria-pressed={{f.selected}} disabled={{this.locked}} {{on "click" (fn this.billChangeFilter f.key)}}>{{f.label}}</button>{{/each}}</div>
                   <div class="sm-toolbar"><button type="button" class="btn btn-small sm-btn-blue" disabled={{this.billPayBlocked}} {{on "click" (fn this.billSelect true)}}>Chọn khoản chưa thu trên trang</button><button type="button" class="btn btn-small" disabled={{this.billPayBlocked}} {{on "click" (fn this.billSelect false)}}>Bỏ chọn</button></div>
                   {{#if this.billChosen.length}}<div class="sm-bill-selected sm-tone-blue sm048-sticky"><div><small>Đã chọn {{this.billChosen.length}} hóa đơn</small><strong>{{this.billChosenTotal}}</strong></div><button type="button" class="btn sm-btn-green" disabled={{this.billPayBlocked}} {{on "click" (fn this.openBillPay null)}}>Thanh toán đã chọn</button></div>{{/if}}
-                  {{#each this.billRows key="id" as |v|}}
+                  <small class="sm0410-bill-note">{{this.billPeriodLabel0410}}</small>
+                  {{#each this.billGroups0410 key="id" as |g|}}
+                  {{#if g.isYesterday}}<button type="button" class="btn sm-full sm0410-disclosure" aria-expanded={{g.visible}} {{on "click" this.toggleBillYesterday0410}}>{{if g.visible "▾" "▸"}} {{g.label}} · {{g.rows.length}} hóa đơn</button>{{else}}<h4 class="sm0410-day">{{g.label}}</h4>{{/if}}
+                  {{#if g.visible}}{{#each g.rows key="id" as |v|}}
                     <div class="sm-billing-row {{v.tone}}">
                       <div class="sm-billing-main">
                         <input type="checkbox" aria-label="Chọn hóa đơn #{{v.id}}" checked={{v.checked}} disabled={{if v.canPay this.billPayBlocked true}} {{on "change" (fn this.billCheck v.id)}} />
                         <div class="sm-bill-identity"><strong>Ô {{v.seat}} · {{if v.guest_name v.guest_name "Khách lẻ"}}</strong><small>#{{v.id}} · {{v.time}}</small><small class="sm-bill-status">{{v.stateLabel}}{{#unless v.canPay}} · Đã tất toán{{/unless}}</small></div>
                         <div class="sm-bill-numbers"><small>Tổng {{v.totalLabel}}</small><small>Đã thu {{v.paidLabel}} · Cấn/giảm {{v.creditLabel}}</small></div>
-                        <div class="sm-bill-due"><small>Còn thu</small><strong>{{v.balanceLabel}}</strong></div>
+                        <div class="sm-bill-due"><small>{{if v.canPay "Còn thu" "Đã thu"}}</small><strong>{{if v.canPay v.balanceLabel v.paidLabel}}</strong></div>
                         {{#if v.canPay}}<button type="button" class="btn sm-btn-green" disabled={{this.billPayBlocked}} {{on "click" (fn this.openBillPay v)}}>{{v.actionLabel}}</button>{{/if}}
                         <button type="button" class="btn btn-small sm-btn-blue" aria-expanded={{v.detailOpen}} {{on "click" (fn this.toggleBillDetail v.id)}}>{{if v.detailOpen "Thu gọn" "Chi tiết"}}</button>
                       </div>
@@ -1484,7 +1541,7 @@ export default class SoraeManager extends Component {
                         {{/if}}
                       </div>{{/if}}
                     </div>
-                  {{else}}<p>Không có hóa đơn phù hợp.</p>{{/each}}
+                  {{/each}}{{/if}}{{else}}<p>Không có hóa đơn phù hợp.</p>{{/each}}
                   <div class="sm-pager">{{#if this.billPrev}}<button type="button" class="btn" disabled={{this.billLoading}} {{on "click" (fn this.billPage -1)}}>Trước</button>{{/if}}<span>Trang {{this.billBoard.page}} · {{this.billBoard.total}} hóa đơn</span>{{#if this.billNext}}<button type="button" class="btn" disabled={{this.billLoading}} {{on "click" (fn this.billPage 1)}}>Sau</button>{{/if}}</div>
 
                 {{else}}{{#if this.billLoading}}<p>Đang tải hóa đơn…</p>{{/if}}{{/if}}
@@ -1606,7 +1663,7 @@ export default class SoraeManager extends Component {
             </section>
           {{else if this.showSettings}}
             <section class="sm-panel sm-settings-v045">
-              <div class="sm-title"><h2>Thiết lập hồ</h2><small>v0.4.9.1 Beta</small></div>
+              <div class="sm-title"><h2>Thiết lập hồ</h2><small>v0.4.10 Beta</small></div>
               {{#if this.settingsReady}}<div class="sm-toolbar">{{#each this.settingsSections key="id" as |t|}}<button type="button" aria-pressed={{t.active}} class="btn {{if t.active "sm-btn-teal" "sm-btn-gray"}}" {{on "click" (fn this.switchSetting t.id)}}>{{t.label}}</button>{{/each}}</div>{{/if}}
               {{#if this.settingsReady}}
               {{#if this.settingFeatures}}

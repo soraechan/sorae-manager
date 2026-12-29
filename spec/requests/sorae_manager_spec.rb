@@ -517,6 +517,34 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     expect(response.status).to eq(404)
   end
 
+  it "limits the recent board to two Vietnam calendar days but retains open seats and all debt" do
+    sign_in(owner)
+    p = activate(pond_for(owner, "recent0410"))
+    _, _, plan = catalog(p)
+    success(p, "receive", { seat: 1, plan_id: plan.id })
+    success(p, "receive", { seat: 2, plan_id: plan.id })
+    success(p, "receive", { seat: 3, plan_id: plan.id })
+    a, b, c = p.visits.order(:seat).to_a
+    success(p, "release_unpaid", { visit_id: b.id, confirm_unpaid: true })
+    success(p, "release_unpaid", { visit_id: c.id, confirm_unpaid: true })
+    day = Time.current.in_time_zone("Asia/Ho_Chi_Minh").beginning_of_day
+    a.update_columns(started_at: day - 3.days, ends_at: day + 5.hours)
+    b.update_columns(started_at: day - 4.days, closed_at: day - 3.days)
+    c.update_columns(started_at: day - 2.days, closed_at: day - 1.minute)
+    get "#{base}/ponds/#{p.pond_id}/billing.json", params: { period: "recent" }
+    expect(response.status).to eq(200)
+    expect(response.parsed_body["rows"].map { |v| v["id"] }).to eq([a.id, c.id])
+    expect(response.parsed_body["debt"]).to eq(600_000)
+    expect(response.parsed_body["today"]).to eq(day.to_date.iso8601)
+    get "#{base}/ponds/#{p.pond_id}/billing.json", params: { filter: "debt", period: "all" }
+    expect(response.parsed_body["rows"].map { |v| v["id"] }).to match_array([b.id, c.id])
+    get "#{base}/ponds/#{p.pond_id}/billing.json", params: { q: "##{b.id}", period: "all" }
+    expect(response.parsed_body["rows"].map { |v| v["id"] }).to eq([b.id])
+    sign_in(other_owner)
+    get "#{base}/ponds/#{p.pond_id}/billing.json", params: { period: "recent" }
+    expect(response.status).to eq(404)
+  end
+
   it "rejects a batch release containing a seat protected by a running program" do
     sign_in(owner)
     p = activate(pond_for(owner, "protected042"))
@@ -809,7 +837,7 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     nav=SoraeManager::ModulePolicy::NAV
     quick=SoraeManager::ModulePolicy::QUICK
     data=success(p,"save_layout",{group:"nav",order:nav.reverse,hidden:["services"]})
-    expect(data.dig("extension","release")).to eq("0.4.9.1")
+    expect(data.dig("extension","release")).to eq("0.4.10")
     expect(data.dig("extension","nav")).to eq(nav.reverse)
     expect(data.dig("extension","hidden_nav")).to eq(["services"])
     expect(data.dig("extension","enabled","services")).to eq(true)

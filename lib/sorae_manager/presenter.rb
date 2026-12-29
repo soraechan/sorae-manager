@@ -55,7 +55,7 @@ module ::SoraeManager
 
     # A separate, paginated read for the operations-page invoice list. Do not
     # alter the existing state/finance/report response contracts or money formulas.
-    def billing(filter, query, page)
+    def billing(filter, query, page, period: "all")
       scope = @p.visits.where(status: %w[open released paid])
       # Open subtotals are not persisted until closing. Use actual active lines,
       # exactly as Visit#balance does; no cash or credit is counted twice.
@@ -63,12 +63,19 @@ module ::SoraeManager
       active_due = scope.where(status: "open").sum(Arel.sql(balance))
       debt = scope.where(status: "released").sum(Arel.sql(balance))
       manual = @p.manual_debts.sum(Arel.sql("amount - paid - waived"))
+      # The quick collection board only: retain global debt totals and the
+      # legacy API default; never restrict a still-open visit by its start date.
+      day = today
+      midnight = range(day).begin
+      yesterday_start = range(day - 1).begin
+      recent = scope.where("status = 'open' OR (COALESCE(closed_at, started_at) >= ? AND COALESCE(closed_at, started_at) < ?)", yesterday_start, range(day).end)
+      display_scope = period == "recent" ? recent : scope
       filtered = case filter
-      when "active" then scope.where(status: "open")
-      when "due" then scope.where(status: "open").where("#{balance} > 0")
-      when "debt" then scope.where(status: "released").where("#{balance} > 0")
-      when "paid" then scope.where("#{balance} = 0")
-      else scope
+      when "active" then display_scope.where(status: "open")
+      when "due" then display_scope.where(status: "open").where("#{balance} > 0")
+      when "debt" then display_scope.where(status: "released").where("#{balance} > 0")
+      when "paid" then display_scope.where("#{balance} = 0")
+      else display_scope
       end
       if query.present?
         q = query.strip
@@ -81,14 +88,21 @@ module ::SoraeManager
           filtered = filtered.where("guest_name ILIKE :q OR guest_phone ILIKE :q OR CAST(seat AS TEXT) = :exact OR CAST(id AS TEXT) = :exact OR (guest_name IS NULL AND :guest ILIKE :q)", q: pattern, exact: q, guest: "Khách lẻ")
         end
       end
-      status_counts = scope.group(:status).count
+      status_counts = display_scope.group(:status).count
       counts = { all: status_counts.values.sum, active: status_counts.fetch("open", 0),
-        due: scope.where(status: "open").where("#{balance} > 0").count,
+        due: display_scope.where(status: "open").where("#{balance} > 0").count,
         debt: scope.where(status: "released").where("#{balance} > 0").count,
-        paid: scope.where("#{balance} = 0").count }
+        paid: display_scope.where("#{balance} = 0").count }
       count = filtered.count
       page = [page, [1, (count + PAGE_SIZE - 1) / PAGE_SIZE].max].min
-      rows = filtered.order(Arel.sql("CASE WHEN #{balance} > 0 THEN 0 ELSE 1 END"), Arel.sql("CASE WHEN status = 'open' THEN 0 ELSE 1 END"), id: :desc)
+      ordered = filtered
+      if period == "recent"
+        # Today and still-open older visits precede yesterday's closed visits;
+        # an entire page of historical debt cannot crowd out active seats.
+        date_sql = scope.klass.connection.quote(midnight)
+        ordered = ordered.order(Arel.sql("CASE WHEN status = 'open' OR COALESCE(closed_at, started_at) >= #{date_sql} THEN 0 ELSE 1 END"))
+      end
+      rows = ordered.order(Arel.sql("CASE WHEN #{balance} > 0 THEN 0 ELSE 1 END"), Arel.sql("CASE WHEN status = 'open' THEN 0 ELSE 1 END"), id: :desc)
         .offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).includes(:lines, :customer).map do |v|
           active = v.lines.reject(&:voided_at)
           subtotal = active.sum { |l| l.unit_price * l.quantity }
@@ -96,7 +110,7 @@ module ::SoraeManager
             guest_name: v.guest_name.presence || v.customer&.name, subtotal: subtotal,
             balance: subtotal - v.discount - v.paid_amount - v.award_credit - v.deposit_credit - v.fish_credit - v.debt_waiver)
         end
-      { revision: @p.revision, active_due: active_due, debt: debt, manual_debt: manual, counts: counts, total: count, page: page, rows: rows }
+      { revision: @p.revision, active_due: active_due, debt: debt, manual_debt: manual, counts: counts, total: count, page: page, rows: rows, period: period, today: day.iso8601, yesterday: (day - 1).iso8601 }
     end
 
     def billing_detail(v, page)

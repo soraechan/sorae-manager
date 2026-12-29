@@ -49,7 +49,7 @@ m.pending=null;m.reset();
 m.data.profile.revision=8;assert.equal(m.billPayBlocked,true);
 m.business={services:[{name:"A",quantity:0},{name:"B",quantity:0}],seats:[{seat:1,count:10},{seat:2,count:5}]};
 assert.deepEqual(m.businessServiceBars.map(r=>r.bar),[0,0]);assert.deepEqual(m.businessSeatBars.map(r=>r.bar),[100,50]);assert.deepEqual(m.business.seats.map(r=>r.count),[10,5]);
-assert.match(source,/\{\{#unless this\.embedded\}\}\{\{#if this\.historyOpen\}\}[\s\S]*?<section class="sm-panel sm-billing"/);
+assert.match(source,/\{\{#unless this\.embedded\}\}\{\{#if this\.historyOpen\}\}[\s\S]*?<section class="sm-panel sm-billing sm0410-billing"/);
 assert.match(source,/class="sm-end-actions"/);
 console.log("PASS 042: bulk eligibility/confirmation, stable invoice identity, partial/group collection, default unnamed payer, stale board, zero-safe bars, standalone markup.");
 }finally{m.willDestroy();}

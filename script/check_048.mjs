@@ -41,7 +41,7 @@ try{
  m.finance={staff_totals:[{actor_id:1,actor:"chuho",received:300000,spent:50000,net:250000}],payments:[{id:9,actor_id:1,actor:"chuho",image_ids:[12],amount:300000,paid_at:catchRow.at}]};
  assert.equal(m.financeStaff[0].netLabel,"250,000đ");assert.equal(m.financePayments[0].actorLabel,"@chuho");assert.ok(m.financePayments[0].images[0].url.endsWith("/12"));
  const board=source.slice(source.indexOf('class="sm-panel sm-billing'));
- assert.ok(board.indexOf("sm048-sticky")<board.indexOf("{{#each this.billRows"));
+ assert.ok(board.indexOf("sm048-sticky")<board.indexOf("{{#each this.billGroups0410"));
  assert.ok(source.includes('capture="environment"'));
  console.log("PASS 048: compact dashboard, merged catch actions, historical fish edit payload, exact reward-option API + auto-selection, pending reward, photo links, grouped catalog/prices, stock preview, audit categories/search, actor finance, sticky batch pay (mock network).");
 }finally{m.willDestroy();}

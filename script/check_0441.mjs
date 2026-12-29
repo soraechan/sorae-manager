@@ -3,7 +3,7 @@ import fs from "node:fs";
 import {money,localDate,stamp,clock,duration,seatRows,activeCatalog,formField as field,makeRequest} from "../assets/javascripts/discourse/lib/manager-format.js";
 const source=fs.readFileSync(new URL("../assets/javascripts/discourse/components/sorae-manager.gjs",import.meta.url),"utf8");
 const branch=source.split("{{else if this.showSettings}}")[1].split("{{else}}\n            <section class=\"sm-panel\"><h2>Giải đấu")[0];
-assert.ok(branch.includes("v0.4.9.1 Beta"));
+assert.ok(branch.includes("v0.4.10 Beta"));
 assert.ok(branch.includes("{{#if this.settingsReady}}"));
 for(const binding of ["this.moduleSections","this.toggleModule","this.layoutRows","this.layoutPreview","this.orderItem","this.resetLayout","this.members","this.revokeMember",'this.openForm "save_member"','this.openForm "configure"','this.openForm "save_plan"']) assert.ok(branch.includes(binding),binding);
 assert.ok(branch.includes('aria-pressed={{r.enabled}}'));

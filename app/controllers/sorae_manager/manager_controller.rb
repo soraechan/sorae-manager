@@ -207,11 +207,13 @@ module ::SoraeManager
       p = Profile.find_by!(pond_id: @pond.id)
       filter = params[:filter].presence || "all"
       query = params[:q].presence || ""
+      period = params[:period].presence || "all"
+      raise RuleError, "Khoảng hóa đơn không hợp lệ." unless %w[all recent].include?(period)
       raise RuleError, "Bộ lọc hóa đơn không hợp lệ." unless %w[all active due debt paid].include?(filter) && query.is_a?(String) && query.length <= 120
       p.with_lock do
         authorize_pond!
         raise Discourse::InvalidAccess unless ModulePolicy.full_read?(p,current_user)
-        render json: Presenter.new(p).billing(filter, query, params[:page].to_i.clamp(1, 100_000))
+        render json: Presenter.new(p).billing(filter, query, params[:page].to_i.clamp(1, 100_000), period: period)
       end
     end
 
