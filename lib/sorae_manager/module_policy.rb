@@ -26,6 +26,21 @@ module ::SoraeManager
     def self.level_for(perms)
       levels.find { |_,r| r[:permissions].sort == perms.sort }&.first || "custom"
     end
+    FISH_GROUPS = [
+      {"id"=>"black","name"=>"Trắm đen","color"=>"purple"},
+      {"id"=>"carp","name"=>"Cá chép","color"=>"blue"},
+      {"id"=>"grass","name"=>"Trắm cỏ","color"=>"green"},
+      {"id"=>"other","name"=>"Loại khác","color"=>"gray"}
+    ].freeze
+    def self.fish_groups(p)
+      (p.module_settings || {}).fetch("fish_groups", FISH_GROUPS).deep_dup
+    end
+    def self.fish_group(p, fish)
+      return fish.catalog_group if fish.catalog_group.present?
+      name = fish.name.to_s.downcase.unicode_normalize(:nfd).gsub(/\p{Mn}/, "").tr("đ","d")
+      candidate = name.include?("tram den") ? "black" : name.include?("tram co") ? "grass" : name.include?("chep") ? "carp" : "other"
+      fish_groups(p).any? { |g| g["id"] == candidate } ? candidate : nil
+    end
     def self.hidden_nav(p)
       Array((p.module_settings || {})["hidden_nav"]) & (NAV - NAV_CORE)
     end
@@ -45,7 +60,7 @@ module ::SoraeManager
       "link_tournament"=>"live", "link_history"=>"live", "save_program_finance"=>"live",
       "inventory_type"=>"inventory", "inventory_reconcile"=>"inventory", "inventory_stock"=>"inventory"
     }.freeze
-    OWNER_ONLY = %w[configure rename_pond archive_pond restore_pond save_modules order_modules save_layout save_overview_mode save_dashboard delete_customer save_quick_visibility save_fish_catalog save_plan_group order_plan save_member remove_member
+    OWNER_ONLY = %w[configure rename_pond archive_pond restore_pond save_modules order_modules save_layout save_overview_mode save_dashboard delete_customer save_quick_visibility save_fish_catalog save_fish_group delete_fish_group order_fish_group delete_fish_catalog save_plan_group delete_plan_group delete_plan order_plan ring_stock delete_reward_rule save_member remove_member
       save_reward_rule inventory_type inventory_reconcile save_plan save_category save_product save_fish_type
       link_tournament link_history save_program_finance].freeze
     STAFF_ACTIONS = %w[book book_calendar move_booking cancel_booking receive extend edit_session edit_guest add_service add_services

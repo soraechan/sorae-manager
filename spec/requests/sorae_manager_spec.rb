@@ -809,7 +809,7 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     nav=SoraeManager::ModulePolicy::NAV
     quick=SoraeManager::ModulePolicy::QUICK
     data=success(p,"save_layout",{group:"nav",order:nav.reverse,hidden:["services"]})
-    expect(data.dig("extension","release")).to eq("0.4.8")
+    expect(data.dig("extension","release")).to eq("0.4.9")
     expect(data.dig("extension","nav")).to eq(nav.reverse)
     expect(data.dig("extension","hidden_nav")).to eq(["services"])
     expect(data.dig("extension","enabled","services")).to eq(true)
@@ -972,6 +972,69 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     sign_in(other_owner)
     get "#{base}/ponds/#{p.pond_id}/reward-options.json", params:{visit_id:v.id,fish_type_id:f.id,kind:"flip"}
     expect(response.status).not_to eq(200)
+  end
+
+  it "v049 retains stable fish groups, protects used fish and denies delegated catalog deletion" do
+    sign_in(owner)
+    p=activate(pond_for(owner,"catalog-049"))
+    data=success(p,"save_fish_group",{name:"Trắm lớn",color:"purple"})
+    group=data.dig("extension","fish_groups").find { |g| g["name"]=="Trắm lớn" }
+    success(p,"save_fish_catalog",{name:"Hugo",catalog_group:group["id"],unit:"head",active:true})
+    f=p.fish_types.find_by!(name:"Hugo")
+    success(p,"save_fish_group",{group_id:group["id"],name:"Trắm chuyên",color:"teal"})
+    expect(f.reload.catalog_group).to eq(group["id"])
+    command(p,"delete_fish_group",{group_id:group["id"]})
+    expect(response.status).to eq(422)
+    success(p,"save_member",{username:viewer.username,permissions:SoraeManager::ModulePolicy.levels["5"][:permissions]})
+    sign_in(viewer)
+    command(p,"delete_fish_catalog",{fish_type_id:f.id})
+    expect(response.status).to eq(403)
+    sign_in(owner)
+    success(p,"delete_fish_catalog",{fish_type_id:f.id})
+    expect(p.fish_types.exists?(f.id)).to eq(false)
+    success(p,"delete_fish_group",{group_id:group["id"]})
+  end
+
+  it "v049 tracks physical rings independently of payout and permits a returned ring to win again" do
+    sign_in(owner)
+    p=activate(pond_for(owner,"ring-049"))
+    catalog(p)
+    %w[inventory ring].each { |m| success(p,"save_modules",{module:m,enabled:true}) }
+    success(p,"save_fish_catalog",{name:"Trắm Hugo",catalog_group:"black",unit:"head",active:true})
+    f=p.fish_types.find_by!(name:"Trắm Hugo")
+    success(p,"save_reward_rule",{kind:"ring",name:"Khuyên đỏ",amount:50000,priority:0,active:true,fish_group_ids:["black"],track_stock:true})
+    rule=p.reward_rules.last
+    success(p,"ring_stock",{reward_rule_id:rule.id,action:"add_lake",quantity:1,note:"Đầu kỳ"})
+    success(p,"receive",{seat:1,plan_id:p.plans.first.id})
+    v=p.visits.first
+    payload={visit_id:v.id,kind:"ring",fish_type_id:f.id,quantity:1,reward_rule_id:rule.id,method:"later",ring_outcome:"returned"}
+    success(p,"quick_reward",payload)
+    expect(p.ring_movements.sum(:lake_delta)).to eq(1)
+    success(p,"quick_reward",payload.merge(ring_outcome:"remove"))
+    expect(p.reward_claims.where(kind:"ring").count).to eq(2)
+    expect(p.ring_movements.sum(:lake_delta)).to eq(0)
+    expect(p.ring_movements.sum(:store_delta)).to eq(1)
+    command(p,"quick_reward",payload)
+    expect(response.status).to eq(422)
+    expect(p.reward_claims.where(kind:"ring").count).to eq(2)
+    expect(p.expenses.count).to eq(0)
+    success(p,"ring_stock",{reward_rule_id:rule.id,action:"attach",quantity:1,note:"Gắn lại"})
+    expect(p.ring_movements.sum(:lake_delta)).to eq(1)
+    expect(p.ring_movements.sum(:store_delta)).to eq(0)
+  end
+
+  it "v049 archives used session rates and moves rates out of a deleted group" do
+    sign_in(owner)
+    p=activate(pond_for(owner,"plan-049"))
+    data=success(p,"save_plan_group",{name:"Ngày bồi",color:"teal"})
+    group=data["plan_groups"].first
+    success(p,"save_plan",{name:"Ca 5h",minutes:300,price:250000,active:true,group_id:group["id"]})
+    plan=p.plans.last
+    success(p,"receive",{seat:1,plan_id:plan.id})
+    success(p,"delete_plan_group",{group_id:group["id"]})
+    success(p,"delete_plan",{plan_id:plan.id})
+    expect(plan.reload.active).to eq(false)
+    expect(p.visits.first.lines.first.unit_price).to eq(250000)
   end
 
 end

@@ -20,6 +20,7 @@ module ::SoraeManager
     has_many :members, class_name: "SoraeManager::Member"
     has_many :fish_movements, class_name: "SoraeManager::FishMovement"
     has_many :reward_rules, class_name: "SoraeManager::RewardRule"
+    has_many :ring_movements, class_name: "SoraeManager::RingMovement"
     has_many :reward_claims, class_name: "SoraeManager::RewardClaim"
     has_many :events, class_name: "SoraeManager::Event"
   end

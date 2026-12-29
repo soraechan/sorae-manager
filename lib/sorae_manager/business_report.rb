@@ -59,12 +59,12 @@ module ::SoraeManager
       scope = scope.where(actor_id: actor) if actor.present?
       scope = scope.where(operation: operation) if operation.present?
       groups = {
-        "fish"=>%w[record_catch edit_catch managed_catch resolve_fish void_catch void_managed_catch fish_document fish_settlement inventory_stock inventory_reconcile inventory_type save_fish_catalog save_fish_type],
-        "reward"=>%w[grant_visit_reward claim_reward settle_reward void_reward quick_reward save_reward_rule],
+        "fish"=>%w[record_catch edit_catch managed_catch resolve_fish void_catch void_managed_catch fish_document fish_settlement inventory_stock inventory_reconcile inventory_type save_fish_catalog save_fish_type save_fish_group delete_fish_group delete_fish_catalog order_fish_group],
+        "reward"=>%w[grant_visit_reward claim_reward settle_reward void_reward quick_reward save_reward_rule delete_reward_rule ring_stock],
         "finance"=>%w[pay batch_pay checkout add_income add_expense void_income void_expense close_day customer_debt_pay customer_debt_adjust],
         "visit"=>%w[receive extend edit_session edit_guest move release release_unpaid batch_release book book_calendar move_booking cancel_booking cancel_visit],
         "service"=>%w[add_service add_services void_line save_category save_product],
-        "settings"=>%w[configure save_plan save_plan_group order_plan save_modules save_layout order_modules save_dashboard save_member remove_member save_overview_mode save_quick_visibility]
+        "settings"=>%w[configure save_plan save_plan_group delete_plan_group delete_plan order_plan save_modules save_layout order_modules save_dashboard save_member remove_member save_overview_mode save_quick_visibility]
       }
       scope = scope.where(operation:groups.fetch(category,[])) if category.present?
       if query.present?
@@ -83,6 +83,12 @@ module ::SoraeManager
       # Snapshot is compact/immutable; large details are paginated for live reads.
       result[:managed_fish] = ExtensionPresenter.new(@p).period_summary(first,last) if ModulePolicy.on?(@p,"inventory")
       if detail
+        # Exact same-length prior period and hourly arrivals (UTC storage, local UTC+7).
+        days = (last-first).to_i+1
+        prev_first = first-days
+        prior = FinanceReport.new(@p,period: prev_first.in_time_zone(zone)...first.in_time_zone(zone)).totals
+        result[:previous_cash] = {from:prev_first.iso8601,to:(first-1).iso8601,received:prior[:received],spent:prior[:cash_expense],net:prior[:cash_net]}
+        result[:peak_hours] = visits.group(Arel.sql("EXTRACT(HOUR FROM started_at + INTERVAL '7 hours')")).count.sort_by { |h,n| [-n,h] }.map { |h,n| {hour:h.to_i,count:n} }
         audit_page ||= page
         events = scope.order(created_at: :desc,id: :desc).offset((audit_page-1)*audit_size).limit(audit_size).to_a
         visit_ids = events.filter_map { |e| e.details["visit_id"] }.uniq

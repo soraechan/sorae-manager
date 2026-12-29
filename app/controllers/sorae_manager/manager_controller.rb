@@ -102,8 +102,8 @@ module ::SoraeManager
       raise RuleError, "Dữ liệu không hợp lệ." unless payload.is_a?(Hash)
       images = payload.delete("private_images") || []
       raise RuleError, "Ảnh đính kèm không hợp lệ." unless images.is_a?(Array) && images.length <= 3
-      raise RuleError, "Thao tác không hỗ trợ ảnh." if images.any? && !%w[receive pay checkout batch_pay release release_unpaid batch_release book_calendar cancel_booking add_service add_services extend void_line add_income add_expense void_income void_expense customer_debt_pay customer_debt_adjust fish_document fish_settlement inventory_stock grant_visit_reward claim_reward settle_reward quick_reward close_day save_customer edit_catch record_catch managed_catch].include?(operation)
-      raise RuleError, "Chỉ một ảnh đại diện." if operation=="save_customer" && images.length>1
+      raise RuleError, "Thao tác không hỗ trợ ảnh." if images.any? && !%w[receive pay checkout batch_pay release release_unpaid batch_release book_calendar cancel_booking add_service add_services extend void_line add_income add_expense void_income void_expense customer_debt_pay customer_debt_adjust fish_document fish_settlement inventory_stock grant_visit_reward claim_reward settle_reward quick_reward close_day save_customer edit_catch record_catch managed_catch save_reward_rule].include?(operation)
+      raise RuleError, "Chỉ một ảnh đại diện." if %w[save_customer save_reward_rule].include?(operation) && images.length>1
       raise RuleError, "Dữ liệu quá lớn." if payload.to_json.bytesize>12_000
       revision = params[:revision].to_s
       raise RuleError, "Phiên bản dữ liệu không hợp lệ." unless /\A\d{1,15}\z/.match?(revision)
@@ -138,6 +138,7 @@ module ::SoraeManager
               scope.where("id > ?",max_id).update_all(image_ids:ids)
             end
             p.customers.find(result[:customer_id]).update!(avatar_id:ids.first) if operation=="save_customer"
+            p.reward_rules.where(kind:"ring").find(result[:reward_rule_id]).update!(sample_image_id:ids.first) if operation=="save_reward_rule"
           end
           p.events.create!(actor_id: current_user.id, request_key: key, operation: operation, fingerprint: fingerprint, details: result)
           p.update!(revision: p.revision + 1)
@@ -377,7 +378,7 @@ module ::SoraeManager
           raise RuleError, "Hồ có lịch sử giải; dùng lưu trữ." if @pond.tournaments.exists?
           raise RuleError, "Hồ vừa được kích hoạt; tải lại trước khi xóa." if !p && Profile.exists?(pond_id: @pond.id)
           if p
-            scopes = [p.visits,p.bookings,p.customers,p.categories,p.products,p.plans,p.events,p.program_finances,p.expenses,p.incomes,p.fish_types,p.fish_documents,p.manual_debts,p.day_closes,p.members,p.fish_movements,p.reward_rules,p.reward_claims,PrivateImage.where(profile_id:p.id)]
+            scopes = [p.visits,p.bookings,p.customers,p.categories,p.products,p.plans,p.events,p.program_finances,p.expenses,p.incomes,p.fish_types,p.fish_documents,p.manual_debts,p.day_closes,p.members,p.fish_movements,p.reward_rules,p.reward_claims,p.ring_movements,PrivateImage.where(profile_id:p.id)]
             raise RuleError, "Hồ có dữ liệu; dùng lưu trữ để bảo toàn lịch sử." if scopes.any?(&:exists?)
             p.destroy!
           end

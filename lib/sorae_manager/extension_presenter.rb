@@ -71,7 +71,7 @@ module ::SoraeManager
       recent = @p.fish_movements.where(kind: %w[stock document_stock transfer]).group(:fish_type_id).maximum(:occurred_at)
       @p.fish_types.order(:name).map do |f|
         lake,trang = totals.fetch(f.id,[0,0])
-        f.slice(:id,:name,:tracking_unit,:inventory_ready,:low_stock,:stock_grams,:catalog_active,:catalog_group).merge(lake: lake,trang: trang,last_stock: recent[f.id],pending_units: pending.fetch(f.id,0),pending_unknown: unknown.fetch(f.id,0))
+        f.slice(:id,:name,:tracking_unit,:inventory_ready,:low_stock,:stock_grams,:catalog_active,:catalog_group).merge(catalog_group: ModulePolicy.fish_group(@p,f),lake: lake,trang: trang,last_stock: recent[f.id],pending_units: pending.fetch(f.id,0),pending_unknown: unknown.fetch(f.id,0))
       end
     end
 
@@ -105,7 +105,13 @@ module ::SoraeManager
       claim_visits = @p.visits.where(id: (open_claims+claims).map(&:visit_id)).index_by(&:id)
       due_by_visit = claim_visits.transform_values { |v| v.balance }
       today = Presenter.new(@p).today
-      { release: "0.4.8", owner: owner, permissions: owner ? [] : ModulePolicy.permissions(@p,actor), enabled: enabled,
+      ring_lake = @p.ring_movements.group(:reward_rule_id).sum(:lake_delta)
+      ring_store = @p.ring_movements.group(:reward_rule_id).sum(:store_delta)
+      ring_awarded = @p.reward_claims.where(kind:"ring",voided_at:nil).group(:reward_rule_id).sum(:quantity)
+      rules = @p.reward_rules.order(priority: :desc,id: :desc).map do |r|
+        r.attributes.merge("ring_lake"=>ring_lake.fetch(r.id,0),"ring_store"=>ring_store.fetch(r.id,0),"ring_awarded"=>ring_awarded.fetch(r.id,0))
+      end
+      { release: "0.4.9", owner: owner, permissions: owner ? [] : ModulePolicy.permissions(@p,actor), enabled: enabled,
         nav: ModulePolicy.order(@p,"nav",ModulePolicy::NAV),quick: ModulePolicy.order(@p,"quick",ModulePolicy::QUICK),
         hidden_nav: ModulePolicy.hidden_nav(@p), overview_mode: ModulePolicy.overview_mode(@p),
         hidden_quick: ModulePolicy.hidden_quick(@p),
@@ -114,7 +120,9 @@ module ::SoraeManager
         staff_actions: owner ? ModulePolicy::STAFF_ACTIONS : [],
         types: types, movements: (pending+movements).uniq(&:id).map(&:attributes),
         movement_total: @p.fish_movements.count,
-        rules: @p.reward_rules.order(priority: :desc,id: :desc).map(&:attributes),
+        fish_groups: ModulePolicy.fish_groups(@p),
+        rules: rules,
+        ring_history: @p.ring_movements.order(id: :desc).limit(100).map(&:attributes),
         claims: (open_claims+claims).uniq(&:id).map { |r| r.attributes.merge("balance"=>r.balance,"visit_due"=>due_by_visit.fetch(r.visit_id,0),"seat"=>claim_visits[r.visit_id]&.seat,"guest"=>claim_visits[r.visit_id]&.guest_name) },
         reward_payable: @p.reward_claims.where(voided_at: nil).sum(Arel.sql("amount-paid-credit")),
         gift_pending: @p.reward_claims.where(voided_at: nil,gift_delivered_at: nil).where.not(gift_name: nil).count,
@@ -137,7 +145,7 @@ module ::SoraeManager
         now: Time.current.iso8601, staff_limited: true,
         visits: visits.map { |v| cash ? Presenter.new(@p).visit_row(v).slice(:id,:seat,:started_at,:ends_at,:balance,:subtotal,:paid_amount,:award_credit,:deposit_credit,:fish_credit,:debt_waiver,:discount,:status,:fish_count) : v.slice(:id,:seat,:started_at,:ends_at) },
         operational_staff: operational, cash_staff: cash,
-        bookings: [], extension: { release: "0.4.8", owner: false,permissions: perms,enabled: ModulePolicy.settings(@p),
+        bookings: [], extension: { release: "0.4.9", owner: false,permissions: perms,enabled: ModulePolicy.settings(@p),
           hidden_nav: ModulePolicy.hidden_nav(@p), overview_mode: ModulePolicy.overview_mode(@p),
         hidden_quick: ModulePolicy.hidden_quick(@p), quick:ModulePolicy.order(@p,"quick",ModulePolicy::QUICK),
           types: @p.fish_types.where(catalog_active:true).order(:name).map { |f| f.slice(:id,:name,:tracking_unit,:inventory_ready,:catalog_active,:catalog_group) } } }

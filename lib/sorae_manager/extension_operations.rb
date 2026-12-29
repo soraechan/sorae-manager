@@ -59,6 +59,86 @@ module ::SoraeManager
       { key: key, hidden: hidden.include?(key) }
     end
 
+    def save_fish_group
+      groups = ModulePolicy.fish_groups(@p)
+      id = str("group_id",20)
+      group = id && groups.find { |g| g["id"] == id }
+      check!(!id || group, "Nhóm cá không tồn tại.")
+      check!(group || groups.length < 50, "Tối đa 50 nhóm cá.")
+      name = str("name",80,required:true)
+      check!(groups.none? { |g| g != group && g["name"].casecmp?(name) }, "Tên nhóm đã có.")
+      color = str("color",12,required:true)
+      check!(%w[blue green amber purple teal gray].include?(color), "Màu không hợp lệ.")
+      if group
+        group.merge!("name"=>name,"color"=>color)
+      else
+        groups << {"id"=>SecureRandom.hex(8),"name"=>name,"color"=>color}
+      end
+      @p.update!(module_settings:@p.module_settings.merge("fish_groups"=>groups))
+      {groups:groups}
+    end
+
+    def delete_fish_group
+      id = str("group_id",20,required:true)
+      groups = ModulePolicy.fish_groups(@p)
+      check!(groups.any? { |g| g["id"] == id }, "Nhóm không tồn tại.")
+      check!(@p.fish_types.none? { |f| ModulePolicy.fish_group(@p,f)==id }, "Chuyển hoặc xóa các loại cá trong nhóm trước.")
+      check!(@p.reward_rules.none? { |r| r.fish_group_ids.include?(id) }, "Đổi nhóm áp dụng của khuyên trước.")
+      @p.update!(module_settings:@p.module_settings.merge("fish_groups"=>groups.reject { |g| g["id"]==id }))
+      {group_id:id}
+    end
+
+    def order_fish_group
+      groups = ModulePolicy.fish_groups(@p)
+      order = @data["order"]
+      check!(order.is_a?(Array) && order.all? { |id| id.is_a?(String) } && order.sort==groups.map { |g| g["id"] }.sort, "Thứ tự không hợp lệ.")
+      @p.update!(module_settings:@p.module_settings.merge("fish_groups"=>order.map { |id| groups.find { |g| g["id"]==id } }))
+      {groups:order}
+    end
+
+    def delete_fish_catalog
+      f = item(@p.fish_types,"fish_type_id")
+      used = @p.fish_movements.where(fish_type_id:f.id).exists? ||
+        Catch.where(visit_id:@p.visits.select(:id)).where("fish_type_id = ? OR (fish_type_id IS NULL AND lower(species)=lower(?))",f.id,f.name).exists? ||
+        @p.reward_rules.where(fish_type_id:f.id).exists? ||
+        @p.fish_documents.where("items @> ?::jsonb", [{fish_type_id:f.id}].to_json).exists? ||
+        f.stock_grams.to_i != 0 || f.stock_cost.to_i != 0
+      if used
+        f.update!(catalog_active:false)
+      else
+        f.destroy!
+      end
+      {fish_type_id:f.id,name:f.name,archived:used}
+    end
+
+    def delete_plan_group
+      id = str("group_id",40,required:true)
+      config = @p.module_settings.deep_dup
+      groups = Array(config["plan_groups"])
+      check!(groups.any? { |g| g["id"]==id }, "Nhóm ca không tồn tại.")
+      config["plan_groups"] = groups.reject { |g| g["id"]==id }
+      config["plan_groups_by_id"] = (config["plan_groups_by_id"] || {}).reject { |_,v| v==id }
+      @p.update!(module_settings:config)
+      {group_id:id}
+    end
+
+    def delete_plan
+      r = item(@p.plans,"plan_id")
+      check!(!@p.bookings.where(plan_id:r.id,status:"reserved").exists?, "Ca còn lịch đặt; xử lý lịch trước khi ngừng bán.")
+      used = @p.bookings.where(plan_id:r.id).exists? ||
+        Line.where(visit_id:@p.visits.select(:id),kind:"fishing",source_id:r.id).exists?
+      if used
+        r.update!(active:false)
+      else
+        config = @p.module_settings.deep_dup
+        config["plan_groups_by_id"] = (config["plan_groups_by_id"] || {}).except(r.id.to_s)
+        config["plan_order"] = Array(config["plan_order"]) - [r.id]
+        r.destroy!
+        @p.update!(module_settings:config)
+      end
+      {plan_id:r.id,name:r.name,archived:used}
+    end
+
     def save_fish_catalog
       r = find_or_new(@p.fish_types)
       check!(r.persisted? || @p.fish_types.count < 500, "Tối đa 500 loại cá mỗi hồ.")
@@ -66,9 +146,10 @@ module ::SoraeManager
       unique_name!(@p.fish_types,r,name)
       unit = str("unit",8,required: true)
       check!(%w[head gram].include?(unit), "Chọn đơn vị quản lý.")
-      check!(!@p.fish_movements.where(fish_type_id:r.id).exists? || r.tracking_unit == unit, "Không đổi đơn vị khi đã có lịch sử.")
+      has_history = r.persisted? && (@p.fish_movements.where(fish_type_id:r.id).exists? || Catch.where(visit_id:@p.visits.select(:id),fish_type_id:r.id).exists? || @p.fish_documents.where("items @> ?::jsonb", [{fish_type_id:r.id}].to_json).exists?)
+      check!(!has_history || r.tracking_unit.nil? || r.tracking_unit == unit, "Không đổi đơn vị khi đã có lịch sử.")
       group = str("catalog_group",20,required: true)
-      check!(%w[black carp grass other].include?(group), "Nhóm cá không hợp lệ.")
+      check!(ModulePolicy.fish_groups(@p).any? { |g| g["id"]==group }, "Nhóm cá không hợp lệ.")
       r.update!(name: name,catalog_group: group,catalog_active: bool("active"),tracking_unit: unit)
       { fish_type_id:r.id, name:r.name, active:r.catalog_active }
     end
@@ -152,7 +233,8 @@ module ::SoraeManager
       unit = str("unit", 8, required: true)
       check!(%w[head gram].include?(unit), "Chọn đơn vị tồn.")
       # Unit becomes immutable after the first journal entry.
-      check!(!@p.fish_movements.where(fish_type_id: f.id).exists? || f.tracking_unit == unit, "Không đổi đơn vị khi đã có lịch sử.")
+      has_history = @p.fish_movements.where(fish_type_id:f.id).exists? || Catch.where(visit_id:@p.visits.select(:id),fish_type_id:f.id).exists? || @p.fish_documents.where("items @> ?::jsonb", [{fish_type_id:f.id}].to_json).exists?
+      check!(!has_history || f.tracking_unit.nil? || f.tracking_unit == unit, "Không đổi đơn vị khi đã có lịch sử.")
       f.update!(tracking_unit: unit, low_stock: int("low_stock",0,1_000_000_000))
       { fish_type_id: f.id, unit: unit }
     end
@@ -318,6 +400,39 @@ module ::SoraeManager
       { visit_id: r.visit_id, catch_id: r.catch_id, movement_id: r.id, reason: reason }
     end
 
+    def ring_delta!(rule, action, qty, note: nil, claim: nil)
+      delta = {"add_lake"=>[qty,0],"add_store"=>[0,qty],"attach"=>[qty,-qty],
+        "remove"=>[-qty,qty],"lose_lake"=>[-qty,0],"lose_store"=>[0,-qty],
+        "returned"=>[0,0],"reattached"=>[0,0]}[action]
+      check!(delta, "Chọn cách xử lý khuyên.")
+      scope = @p.ring_movements.where(reward_rule_id:rule.id)
+      check!(scope.sum(:lake_delta)+delta[0]>=0 && scope.sum(:store_delta)+delta[1]>=0, "Số khuyên không đủ; kiểm tra tồn trước.")
+      check!(!%w[returned reattached].include?(action) || scope.sum(:lake_delta)>=qty, "Chưa đủ khuyên trong hồ.")
+      scope.create!(profile_id:@p.id,actor_id:@actor.id,reward_claim_id:claim&.id,action:action,quantity:qty,lake_delta:delta[0],store_delta:delta[1],note:note,occurred_at:Time.current)
+    end
+
+    def ring_stock
+      rule = item(@p.reward_rules.where(kind:"ring"),"reward_rule_id")
+      check!(ModulePolicy.on?(@p,"ring") && rule.track_stock, "Bật theo dõi số lượng khuyên trước.")
+      action = str("action",24,required:true)
+      check!(%w[add_lake add_store attach remove lose_lake lose_store].include?(action),"Thao tác tồn không hợp lệ.")
+      r = ring_delta!(rule,action,int("quantity",1,1_000_000),note:str("note",500,required:true))
+      {reward_rule_id:rule.id,ring_movement_id:r.id,action:action,lake_delta:r.lake_delta,store_delta:r.store_delta}
+    end
+
+    def delete_reward_rule
+      rule = item(@p.reward_rules,"reward_rule_id")
+      used = @p.reward_claims.where(reward_rule_id:rule.id).exists? ||
+        @p.ring_movements.where(reward_rule_id:rule.id).exists? ||
+        @p.fish_movements.where("reward_snapshot @> ?::jsonb",[{id:rule.id}].to_json).exists?
+      if used
+        rule.update!(active:false)
+      else
+        rule.destroy!
+      end
+      {reward_rule_id:rule.id,name:rule.name,archived:used}
+    end
+
     def save_reward_rule
       r = find_or_new(@p.reward_rules)
       kind = str("kind",12,required: true)
@@ -325,6 +440,11 @@ module ::SoraeManager
       check!(!r.persisted? || r.kind == kind,"Không đổi loại quy tắc.")
       fish = optional_id("fish_type_id")
       @p.fish_types.find(fish) if fish
+      groups = @data.fetch("fish_group_ids", r.fish_group_ids || [])
+      check!(groups.is_a?(Array) && groups.all? { |id| id.is_a?(String) } && groups.uniq==groups && (groups - ModulePolicy.fish_groups(@p).map { |g| g["id"] }).empty?, "Nhóm áp dụng không hợp lệ.")
+      check!(groups.empty? || (kind=="ring" && fish.nil?), "Chọn nhóm hoặc loại cá, không chọn cả hai.")
+      track = kind=="ring" && @data.fetch("track_stock",r.track_stock)==true
+      check!(track || !r.persisted? || !@p.ring_movements.where(reward_rule_id:r.id).exists?, "Đã có sổ khuyên; không tắt theo dõi riêng quy tắc này.")
       amount = int("amount",0,MAX_DOC)
       gift = str("gift_name",250)
       check!(amount.positive? || gift.present?, "Nhập tiền hoặc tên hiện vật.")
@@ -346,12 +466,16 @@ module ::SoraeManager
       check!(%w[head kg].include?(price_unit) && (kind=="flip" || price_unit=="head"),"Đơn vị giá không hợp lệ.")
       r.update!(kind: kind, name: str("name",120,required: true),fish_type_id: fish, amount: amount, gift_name: gift, active: bool("active"),
         schedule: { "starts_at"=>from&.iso8601,"ends_at"=>to&.iso8601,"weekdays"=>weekday,"start_clock"=>start_clock,"end_clock"=>end_clock,"stock_day"=>@data["stock_day"]==true,"price_unit"=>price_unit },
-        priority: int("priority",0,10000),limit_count: cap,unique_code: unique)
+        priority: int("priority",0,10000),limit_count: cap,unique_code: unique,fish_group_ids:groups,track_stock:track)
       { reward_rule_id: r.id,before: before,after: r.attributes }
     end
 
     def applicable_rule?(rule, fish, at)
       return false unless rule.active && (!rule.fish_type_id || rule.fish_type_id==fish)
+      if rule.fish_group_ids.any?
+        f = @p.fish_types.find_by(id:fish)
+        return false unless f && rule.fish_group_ids.include?(ModulePolicy.fish_group(@p,f))
+      end
       s = rule.schedule
       local = at.in_time_zone(Presenter::ZONE)
       (!s["stock_day"] || @p.fish_movements.where(fish_type_id: fish,kind: %w[stock document_stock transfer]).where(occurred_at: local.beginning_of_day...local.end_of_day).exists?) &&
@@ -364,7 +488,7 @@ module ::SoraeManager
     def reward_snapshot(fish, at, kinds)
       candidates = @p.reward_rules.where(kind: kinds.select { |k| ModulePolicy.on?(@p,k) },active: true).order(priority: :desc,id: :desc)
         .select { |r| applicable_rule?(r,fish,at) }
-      (candidates.select { |r| r.kind=="ring" } + candidates.select { |r| r.kind=="flip" }).map { |r| r.attributes.slice("id","kind","name","fish_type_id","amount","gift_name","limit_count","unique_code","schedule","priority") }
+      (candidates.select { |r| r.kind=="ring" } + candidates.select { |r| r.kind=="flip" }).map { |r| r.attributes.slice("id","kind","name","fish_type_id","amount","gift_name","limit_count","unique_code","schedule","priority","fish_group_ids","track_stock") }
     end
 
     def quick_reward
@@ -433,6 +557,9 @@ module ::SoraeManager
         check!(r.outcome=="flip","Xác nhận lật vợt và thả cá trước.")
         check!(!@p.reward_claims.where(fish_movement_id: r.id,kind: "flip",voided_at: nil).exists?, "Cá đã tính lật vợt.")
       end
+      if rule.kind=="ring" && rule.track_stock
+        check!(!@p.reward_claims.where(fish_movement_id:r.id,reward_rule_id:rule.id,voided_at:nil).exists?, "Đã ghi loại khuyên này cho lượt cá; tránh trao trùng.")
+      end
       scope = @p.reward_claims.where(reward_rule_id: rule.id,voided_at: nil)
       qty = rule.kind=="flip" ? @p.visits.find(r.visit_id).catches.find(r.catch_id).quantity : (@data["quantity"].blank? ? 1 : int("quantity",1,1000))
       cap = snapshot["limit_count"]
@@ -457,6 +584,12 @@ module ::SoraeManager
       check!(amount <= MAX_DOC,"Tổng thưởng vượt giới hạn.")
       claim = @p.reward_claims.create!(reward_rule_id: rule.id,fish_movement_id: r.id,visit_id: v.id,actor_id: @actor.id,
         kind: rule.kind,name: snapshot["name"],quantity: qty,amount: amount,gift_name: snapshot["gift_name"],code: code,proof: str("proof",500),rule_snapshot: snapshot)
+      if rule.kind=="ring" && rule.track_stock
+        action = str("ring_outcome",24,required:true)
+        check!(%w[returned reattached remove lose_lake].include?(action), "Chọn tình trạng khuyên sau khi trao.")
+        check!(action!="returned" || !%w[keep buy_trang].include?(r.outcome), "Cá đã rời hồ; chọn tháo khuyên hoặc hao hụt.")
+        ring_delta!(rule,action,qty,claim:claim)
+      end
       { visit_id: v.id, reward_claim_id: claim.id, amount: amount, gift: claim.gift_name }
     end
 
