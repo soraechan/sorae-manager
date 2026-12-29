@@ -1,6 +1,6 @@
-# SORAE MANAGER v0.4.10 Beta
+# SORAE MANAGER v0.4.11 Beta
 
-**Bản cập nhật mobile:** [NANG_CAP_0.4.10.md](NANG_CAP_0.4.10.md). Bản vá từ 0.4.9.1.
+**Bản cập nhật mobile:** [NANG_CAP_0.4.11.md](NANG_CAP_0.4.11.md). Bản vá từ 0.4.10.
 
 ---
 

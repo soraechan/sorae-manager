@@ -1,0 +1,60 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import {money,localDate,stamp,clock,duration,seatRows,activeCatalog,formField as field,makeRequest} from "../assets/javascripts/discourse/lib/manager-format.js";
+const source=fs.readFileSync(new URL("../assets/javascripts/discourse/components/sorae-manager.gjs",import.meta.url),"utf8");
+const js=source.replace(/^import .*;\s*$/gm,"").replace(/<template>[\s\S]*<\/template>/,"").replace(/@(tracked|action)\s+/g,"").replace("export default class","return class");
+class Component{constructor(args){this.args=args;}willDestroy(){}}
+const requests=[];
+const ajax=async(url,opts)=>{requests.push([url,opts]);if(url.includes("reward-options"))return {rules:Number(opts.data.fish_type_id)===5?[{id:6,kind:"flip",fish_type_id:5,name:"Bú bình",amount:350000,schedule:{price_unit:"head"}}]:[]};return {audits:[],audit_page:1,audit_size:20,audit_total:0};};
+const Manager=new Function("Component","money","localDate","stamp","clock","duration","seatRows","activeCatalog","field","makeRequest","ajax",js)(Component,money,localDate,stamp,clock,duration,seatRows,activeCatalog,field,makeRequest,ajax);
+globalThis.window={confirm:()=>true,matchMedia:()=>({matches:false})};
+globalThis.requestAnimationFrame=()=>0;globalThis.document={hidden:false};
+const m=new Manager({model:{ponds:[],user_id:1}});
+try{
+ const enabled=Object.fromEntries(m.moduleRows.map(r=>[r.key,true]));
+ m.pondId="4";m.now=Date.parse("2026-12-28T09:05:00+07:00");
+ const types=[{id:5,name:"Trắm đen",catalog_active:true,catalog_group:"black",tracking_unit:"head",inventory_ready:true,lake:20,trang:5},{id:9,name:"Cá chép",catalog_active:true,catalog_group:"carp",tracking_unit:"gram",inventory_ready:true,lake:1000,trang:500}];
+ const catchRow={id:7,visit_id:21,seat:1,guest:"Anh A",fish_type_id:5,species:"Trắm đen",quantity:1,grams:2000,at:"2026-12-28T02:00:00Z",outcome:"reported",editable:true,image_ids:[54]};
+ const visit={id:21,seat:1,guest_name:"Anh A",started_at:"2026-12-28T01:00:00Z",ends_at:"2026-12-28T05:00:00Z",balance:300000,catches:[{id:7,fish_type_id:5,species:"Trắm đen",quantity:1,grams:2000}],visit_reward_summary:{total:350000,offset:300000,cash:0,pending:50000,gift_count:0},visit_reward_rows:[{id:"claim-7",claim_id:7,name:"Bú bình",balance:50000,visit_due:0,at:catchRow.at}]};
+ m.data={pond:{id:4,name:"Hồ thử"},profile:{seat_count:3,revision:2,warning_minutes:30},visits:[visit],bookings:[],customers:[],categories:[],products:[],plans:[],live_events:[],summary:{occupied:1},extension:{release:"0.4.10",owner:true,enabled,types,members:[],nav:m.navOrder.map(r=>r.id),quick:m.quickOrder.map(r=>r.id),daily_log:{total:2,groups:[{name:"Trắm đen",quantity:1},{name:"Cá chép",quantity:2}],rows:[catchRow,{...catchRow,id:8,species:"Cá chép",quantity:2,guest:"",fish_type_id:9}]},rules:[{id:6,kind:"flip",fish_type_id:5,name:"Bú bình",amount:350000,active:true,schedule:{price_unit:"head"}}]}};
+
+ m.selected=1;m.sendPending=async()=>{};
+
+ const ev={preventDefault(){}}, change=(name,value)=>m.changeField(name,{target:{type:"text",value}});
+ const reset=()=>{m.pending=null;m.reset();};
+ const input=(value,pos=value.length)=>({target:{value,selectionStart:pos,setSelectionRange(p){this.caret=p;}}});
+ m.data.extension.release="0.4.11";
+ assert.equal(m.settingsReady,true);
+ assert.equal(m.catalogGroups[0].rows[0].flipRows[0].amountLabel,"350,000đ");
+ assert.match(source,/sm0411-catalog-group \{\{g.tone\}\}">/);
+ assert.ok(!source.includes("Nợ bổ sung của khách quen (ngoài hóa đơn):"));
+ assert.match(source,/get manualDebtLabel/);
+ m.openForm("save_reward_rule",m.catalogGroups[0].rows[0].newFlip);
+ assert.equal(m.draft.fish_type_id,5);assert.equal(m.rewardSetup0411,true);
+ assert.equal(m.fields.find(x=>x.name==="name").required,false);
+ assert.equal(m.fields.find(x=>x.name==="starts_at").hidden,true);
+ assert.equal(m.saveBlocked,true);
+ let e=input("250000");m.changeMoney("amount",e);assert.equal(e.target.value,"250,000");assert.equal(m.draft.amount,"250000");assert.equal(m.saveBlocked,false);
+ e=input("250000",3);m.changeMoney("amount",e);assert.equal(e.target.caret,3);
+ e=input("250.5");m.changeMoney("amount",e);assert.equal(m.draft.amount,"250000");assert.equal(e.target.value,"250,000");
+ m.toggleAdvanced();m.toggleScheduleDay0411("6");m.toggleScheduleDay0411("0");m.toggleScheduleDay0411("6");assert.equal(m.draft.weekdays,"0");
+ await m.save(ev);let p=JSON.parse(m.pending.payload);assert.match(p.name,/250,000đ\/con/);assert.equal(p.amount,"250000");assert.equal(p.weekdays,"0");reset();
+ m.openForm("save_reward_rule",m.catalogGroups[0].newRing);
+ assert.equal(m.draft.ring_group_black,true);
+ m.changeMoney("amount",input("50000"));m.changeField("track_stock",{target:{type:"checkbox",checked:true}});
+ await m.save(ev);p=JSON.parse(m.pending.payload);assert.deepEqual(p.fish_group_ids,["black"]);assert.equal(p.track_stock,true);reset();
+ const bills=[{id:1,seat:7,guest_name:"Anh A",balance:250000},{id:2,seat:3,guest_name:"Khách B",balance:300000}];
+ m.openForm("batch_pay",bills);assert.equal(m.payTotal,550000);assert.equal(m.payViews[0].amountInput,"250,000");
+ e=input("100000");m.changePayAmount(1,e);assert.equal(e.target.value,"100,000");assert.equal(m.payTotal,400000);assert.equal(m.payRemainingLabel,"150,000đ");
+ m.changePayAmount(2,input("400000"));assert.equal(m.payInvalid,true);m.payAll();m.changePayAmount(1,input("100000"));m.selectMethod0411("transfer");
+ await m.save(ev);p=JSON.parse(m.pending.payload);assert.equal(p.items[0].amount,"100000");assert.equal(p.items[0].expected_balance,250000);assert.equal(p.payment_method,"transfer");assert.ok(!("release" in p));reset();
+ m.openForm("batch_pay",[bills[0]]);assert.equal(m.singlePay0411,true);reset();
+ m.openForm("pay",bills[0]);assert.equal(m.directPay0411,true);m.changeMoney("amount",input("100000"));assert.equal(m.directPayRemaining0411,"150,000đ");await m.save(ev);p=JSON.parse(m.pending.payload);assert.equal(p.visit_id,1);assert.equal(p.amount,"100000");reset();
+ m.data.plans=[{id:1,name:"Ca 5h",minutes:300,price:250000,active:true}];m.selected=2;
+ m.openForm("receive");assert.equal(m.receive0411,true);assert.equal(m.draft.paid_now,false);
+ change("start_day","2026-12-29");change("start_clock0410","23:30");assert.equal(m.endValue,"2026-12-30T04:30");
+ assert.equal(m.receiveClockValid0411,true);m.toggleEnd();change("end_clock0410","05:00");assert.equal(m.endValue,"2026-12-30T05:00");change("end_clock0410","25:00");assert.equal(m.saveBlocked,true);m.toggleEnd();assert.equal(m.endValue,"2026-12-30T04:30");
+ await m.save(ev);p=JSON.parse(m.pending.payload);assert.equal(p.started_at,"2026-12-29T23:30");assert.equal(p.ends_at,"2026-12-30T04:30");assert.ok(!("start_clock0410" in p));reset();
+ const embedded=Object.create(m);Object.defineProperty(embedded,"args",{value:{embedded:true}});embedded.form={op:"receive"};assert.equal(embedded.receive0411,false);
+ console.log("PASS 0411: release compatibility, catalog, reward presets and weekday payload, comma/caret/decimal rejection, partial/group and single collection, overnight receive, manual end, embedded guard.");
+}finally{m.willDestroy();}
