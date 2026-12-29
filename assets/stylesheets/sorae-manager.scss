@@ -513,3 +513,47 @@
     .sm049-form fieldset { grid-template-columns:minmax(0,1fr); }
   }
 }
+
+/* 0.4.9.1: responsive price-plan groups only; keep unrelated styles unchanged. */
+.sm-shell .sm0491-plan-group {
+  min-width: 0;
+  .sm0491-plan-heading {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem;
+    > h3 { flex: 1 1 12rem; min-width: 0; margin: 0; overflow-wrap: break-word; }
+  }
+  .sm0491-plan-group-actions, .sm0491-plan-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .35rem;
+    min-width: 0;
+    > .btn { flex: 0 0 auto; margin: 0; white-space: nowrap; }
+  }
+  .sm0491-plan-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem;
+    > .sm0491-plan-info { flex: 1 1 10rem; min-width: 0; overflow-wrap: break-word; word-break: normal; }
+    > .sm0491-plan-price { flex: 0 0 auto; justify-self: end; white-space: nowrap; }
+    > .sm0491-plan-actions { flex: 0 1 auto; max-width: 100%; justify-content: flex-end; }
+  }
+  @media (max-width: 760px) {
+    .sm0491-plan-heading > h3 { flex-basis: 100%; }
+    .sm0491-plan-group-actions { width: 100%; }
+    .sm0491-plan-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) max-content;
+      > .sm0491-plan-actions { grid-column: 1 / -1; justify-content: flex-start; width: 100%; }
+      > .sm0491-plan-price { align-self: start; }
+    }
+  }
+  @media (max-width: 380px) {
+    .sm0491-plan-row {
+      grid-template-columns: minmax(0, 1fr);
+      > .sm0491-plan-price { justify-self: start; }
+    }
+  }
+}

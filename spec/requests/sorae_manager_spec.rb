@@ -809,7 +809,7 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     nav=SoraeManager::ModulePolicy::NAV
     quick=SoraeManager::ModulePolicy::QUICK
     data=success(p,"save_layout",{group:"nav",order:nav.reverse,hidden:["services"]})
-    expect(data.dig("extension","release")).to eq("0.4.9")
+    expect(data.dig("extension","release")).to eq("0.4.9.1")
     expect(data.dig("extension","nav")).to eq(nav.reverse)
     expect(data.dig("extension","hidden_nav")).to eq(["services"])
     expect(data.dig("extension","enabled","services")).to eq(true)

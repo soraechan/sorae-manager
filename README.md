@@ -1,3 +1,9 @@
+# SORAE MANAGER v0.4.9.1 Beta
+
+**Hotfix mobile:** [NANG_CAP_0.4.9.1.md](NANG_CAP_0.4.9.1.md).
+
+---
+
 # SORAE MANAGER v0.4.9 Beta
 
 **Hướng dẫn hiện hành:** [NANG_CAP_0.4.9.md](NANG_CAP_0.4.9.md). Bản vá từ 0.4.8; các mục dưới là lịch sử.
