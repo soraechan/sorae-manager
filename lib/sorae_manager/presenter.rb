@@ -27,18 +27,18 @@ module ::SoraeManager
 
     def visit_row(v, line_rows: true)
       lines = v.lines.to_a
-      catches = v.catches.to_a
+      catches = v.catches.to_a.reject { |r| r.live_weighing_id.present? }
       active = lines.reject(&:voided_at)
       fee = active.select { |l| l.kind == "fishing" }.sum { |l| l.unit_price * l.quantity }
       event_fee = active.select { |l| l.kind == "event_fee" }.sum { |l| l.unit_price * l.quantity }
       service = active.select { |l| l.kind == "service" }.sum { |l| l.unit_price * l.quantity }
       fish_sale = active.select { |l| l.kind == "fish_sale" }.sum { |l| l.unit_price * l.quantity }
       link = v.tournament_links.order(:id).last
-      live_fish = if link && TournamentBridge.supported? && ::SoraeTournaments::Weighing.column_names.include?("manager_visit_id")
-        ::SoraeTournaments::Weighing.valid_records.where(tournament_id: link.tournament_id, manager_visit_id: v.id).count
-      else
-        0
+      live_scope = if link && TournamentBridge.supported? && ::SoraeTournaments::Weighing.column_names.include?("manager_visit_id")
+        ::SoraeTournaments::Weighing.valid_records.where(tournament_id: link.tournament_id, manager_visit_id: v.id)
       end
+      live_fish = live_scope ? live_scope.count : 0
+      live_catches = line_rows && link && link.released_at.nil? && live_scope ? live_scope.order(id: :desc).pluck(:id, :species, :weight_grams, :caught_at, :weighed_at).map { |id,species,grams,caught,weighed| { id: "live:#{id}", species: species, grams: grams, quantity: 1, occurred_at: caught || weighed } } : []
       { 
         tournament_id: link&.tournament_id, tournament_active: link.present? && link.released_at.nil?,
         balance: v.status == "cancelled" ? 0 : fee + event_fee + service + fish_sale - v.discount - v.paid_amount - v.award_credit - v.deposit_credit - v.fish_credit - v.debt_waiver,
@@ -47,7 +47,7 @@ module ::SoraeManager
         closed_at: v.closed_at&.iso8601, status: v.status, note: v.note, fee: fee, event_fee: event_fee, service: service, award_credit: v.award_credit,
         subtotal: fee + event_fee + service + fish_sale, fish_sale: fish_sale, deposit_credit: v.deposit_credit, fish_credit: v.fish_credit, debt_waiver: v.debt_waiver, paid_amount: v.paid_amount, discount: v.discount, payment_method: v.payment_method, payment_note: v.payment_note,
         fish_count: catches.reject(&:voided_at).sum(&:quantity) + live_fish,
-        live_fish_count: live_fish,
+        live_fish_count: live_fish, live_catches: live_catches,
         lines: line_rows ? lines.map { |l| l.slice(:id, :kind, :name, :category_name, :unit, :unit_price, :quantity, :minutes, :voided_at, :void_reason) } : [],
         catches: line_rows ? catches.map { |r| r.slice(:id, :quantity, :grams, :species, :fish_type_id, :note, :voided_at, :occurred_at, :reported_seat, :reported_guest) } : [],
       }

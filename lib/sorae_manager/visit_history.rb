@@ -115,7 +115,7 @@ module ::SoraeManager
           add.call("line-void-#{r.id}", "service", "Hủy dịch vụ: #{r.name}", r.voided_at, r.voided_by_id, r.void_reason)
         end
       end
-      @v.catches.each do |r|
+      @v.catches.where(live_weighing_id: nil).each do |r|
         detail = [r.species, "#{r.quantity} cá", r.grams ? "#{r.grams / 1000.0} kg" : "Chưa cân", r.note].compact.join(" · ")
         add.call("catch-#{r.id}", "fish", "Báo cá / cân cá", r.occurred_at || r.created_at, by_catch[r.id]&.actor_id, detail, voided: r.voided_at.present?)
       end

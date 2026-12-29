@@ -493,23 +493,30 @@ module ::SoraeManager
 
     def quick_reward
       v = open_visit
-      check!(!v.tournament_links.where(released_at:nil).exists?, "Lượt đã liên kết giải: không ghi trùng báo cá.")
+      if v.tournament_links.where(released_at:nil).exists?
+        return TournamentBridge.with_link(v) { |_t, _link, _row| quick_reward_for_visit(v) }
+      end
+      quick_reward_for_visit(v)
+    end
+
+    def quick_reward_for_visit(v)
       kind = str("kind",12,required:true)
       check!(%w[flip ring].include?(kind) && ModulePolicy.on?(@p,kind) && ModulePolicy.on?(@p,"catch"),"Chức năng chưa bật.")
       f = item(@p.fish_types.where(catalog_active:true),"fish_type_id")
       at = managed_time
+      live = live_reward_source(v, f, kind)
       existing = optional_id("catch_id")
-      c = existing && v.catches.where(voided_at:nil).find(existing)
+      c = live ? v.catches.find_by(live_weighing_id:live.id,voided_at:nil) : existing && v.catches.where(voided_at:nil,live_weighing_id:nil).find(existing)
       check!(!c || c.fish_type_id==f.id || (c.fish_type_id.nil? && c.species.to_s.casecmp?(f.name)), "Cá đã báo không khớp loại.")
-      qty = c ? c.quantity : int("quantity",1,1000)
-      grams = @data["grams"].blank? ? c&.grams : int("grams",1,1_000_000)
+      qty = live ? 1 : c ? c.quantity : int("quantity",1,1000)
+      grams = live ? live.weight_grams : @data["grams"].blank? ? c&.grams : int("grams",1,1_000_000)
       check!(grams.nil? || qty==1,"Chỉ cân từng con.")
       r = c && @p.fish_movements.find_by(catch_id:c.id)
       check!(!r || !%w[void buy_trang buy_lake keep].include?(r.outcome) || kind=="ring","Cá đã rời hồ; không thể lật vợt.")
       check!(!r || r.outcome!="void","Cá đã hủy.")
       if !c
         check!(v.catches.count<2000,"Đã đạt giới hạn báo cá.")
-        c=v.catches.create!(quantity:qty,grams:grams,species:f.name,fish_type_id:f.id,occurred_at:at,reported_seat:v.seat,reported_guest:v.guest_name,note:str("note",500))
+        c=v.catches.create!(quantity:qty,grams:grams,species:f.name,fish_type_id:f.id,live_weighing_id:live&.id,occurred_at:live ? (live.caught_at || live.weighed_at) : at,reported_seat:v.seat,reported_guest:v.guest_name,note:str("note",500))
       end
       snapshots = reward_snapshot(f.id,kind=="ring" ? (r&.occurred_at || c.occurred_at || c.created_at) : at,[kind])
       if r
@@ -551,17 +558,19 @@ module ::SoraeManager
       r = item(@p.fish_movements.where(kind: "catch").where.not(outcome: "void"),"movement_id")
       v = @p.visits.where.not(status: "cancelled").find(r.visit_id)
       rule = item(@p.reward_rules,"reward_rule_id")
+      source_catch = v.catches.find(r.catch_id)
+      check!(!source_catch.live_weighing_id || ModulePolicy.owner?(@p,@actor), "Chỉ chủ hồ được ghi thưởng cá của giải.")
       snapshot = r.reward_snapshot.find { |x| x["id"]==rule.id }
       check!(snapshot && ModulePolicy.on?(@p,rule.kind),"Không có bảng thưởng hợp lệ tại thời điểm cá lên/lật vợt, hoặc chương trình đang tắt.")
       if rule.kind=="flip"
         check!(r.outcome=="flip","Xác nhận lật vợt và thả cá trước.")
         check!(!@p.reward_claims.where(fish_movement_id: r.id,kind: "flip",voided_at: nil).exists?, "Cá đã tính lật vợt.")
       end
-      if rule.kind=="ring" && rule.track_stock
+      if rule.kind=="ring" && (rule.track_stock || source_catch.live_weighing_id.present?)
         check!(!@p.reward_claims.where(fish_movement_id:r.id,reward_rule_id:rule.id,voided_at:nil).exists?, "Đã ghi loại khuyên này cho lượt cá; tránh trao trùng.")
       end
       scope = @p.reward_claims.where(reward_rule_id: rule.id,voided_at: nil)
-      qty = rule.kind=="flip" ? @p.visits.find(r.visit_id).catches.find(r.catch_id).quantity : (@data["quantity"].blank? ? 1 : int("quantity",1,1000))
+      qty = rule.kind=="flip" ? source_catch.quantity : (@data["quantity"].blank? ? 1 : int("quantity",1,1000))
       cap = snapshot["limit_count"]
       check!(!cap || scope.sum(:quantity)+qty <= cap,"Đã hết khuyên/quà theo giới hạn.")
       code = str("code",100,required: snapshot["unique_code"])&.downcase
@@ -609,7 +618,10 @@ module ::SoraeManager
       paid = amount-credit
       expense = nil
       if amount.positive?
-        expense = @p.expenses.create!(actor_id: @actor.id, name: "#{ {'flip'=>'Lật vợt','ring'=>'Khuyên','rung'=>'Rung'}[claim.kind]} · #{claim.name}"[0,120],amount: amount,credit_amount: credit,
+        reward_movement = @p.fish_movements.find_by(id:claim.fish_movement_id)
+        linked_catch = reward_movement && v.catches.find_by(id:reward_movement.catch_id)
+        tournament_id = linked_catch&.live_weighing_id ? v.tournament_links.order(:id).last&.tournament_id : nil
+        expense = @p.expenses.create!(tournament_id: tournament_id, actor_id: @actor.id, name: "#{ {'flip'=>'Lật vợt','ring'=>'Khuyên','rung'=>'Rung'}[claim.kind]} · #{claim.name}"[0,120],amount: amount,credit_amount: credit,
           visit_id: v.id,category: "rung",reference: "sm043:rung:sm044:#{claim.id}:#{SecureRandom.uuid}",payment_method: method=="offset" ? "other" : method,spent_at: Time.current)
         v.update!(award_credit: v.award_credit+credit)
         v.update!(status: "paid") if v.status=="released" && v.balance.zero?

@@ -161,7 +161,7 @@ module ::SoraeManager
       p.with_lock do
         authorize_pond!
         raise Discourse::InvalidAccess unless ModulePolicy.full_read?(p,current_user)
-        payload = params.permit(:visit_id,:kind,:fish_type_id,:catch_id,:occurred_at).to_h
+        payload = params.permit(:visit_id,:kind,:fish_type_id,:catch_id,:live_weighing_id,:occurred_at).to_h
         # Preview does not authorize a write; quick_reward revalidates under lock.
         render json: {rules: Operations.new(p,current_user,payload).reward_options}
       end

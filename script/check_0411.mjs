@@ -56,5 +56,18 @@ try{
  assert.equal(m.receiveClockValid0411,true);m.toggleEnd();change("end_clock0410","05:00");assert.equal(m.endValue,"2026-12-30T05:00");change("end_clock0410","25:00");assert.equal(m.saveBlocked,true);m.toggleEnd();assert.equal(m.endValue,"2026-12-30T04:30");
  await m.save(ev);p=JSON.parse(m.pending.payload);assert.equal(p.started_at,"2026-12-29T23:30");assert.equal(p.ends_at,"2026-12-30T04:30");assert.ok(!("start_clock0410" in p));reset();
  const embedded=Object.create(m);Object.defineProperty(embedded,"args",{value:{embedded:true}});embedded.form={op:"receive"};assert.equal(embedded.receive0411,true);embedded.form={op:"pay"};assert.equal(embedded.payment0411,true);embedded.form={op:"grant_visit_reward"};assert.equal(embedded.compact0410,true);
+ // 0.4.13: canonical Live fish is selected once and sent as its own ID.
+ reset();m.selected=1;m.data.extension.release="0.4.13";
+ Object.assign(visit,{tournament_id:42,tournament_active:true,live_fish_count:2,live_catches:[{id:"live:101",species:"Trắm đen",quantity:1,grams:2000,occurred_at:catchRow.at},{id:"live:102",species:"Trắm đen",quantity:1,grams:3000,occurred_at:catchRow.at}]});
+ assert.equal(m.competitionSummary.countLabel,"2 con");assert.equal(m.competitionSummary.fishSummary[0].label,"2 con · 5 kg");
+ assert.ok(m.quickActions.some(r=>r.id==="flip"));
+ m.openForm("quick_reward",{kind:"flip"});change("catch_id","live:101");await m.refreshRewardOptions();
+ assert.equal(m.draft.fish_type_id,"5");assert.equal(m.quickRewardAmount,350000);assert.equal(m.rewardSourceCatches.length,2);
+ assert.ok(!m.fields.some(f=>f.name==="grams"||f.name==="quantity"));
+ await m.save(ev);p=JSON.parse(m.pending.payload);assert.equal(p.live_weighing_id,"101");assert.ok(!("catch_id" in p));
+ assert.ok(requests.some(r=>r[0].includes("reward-options")&&r[1].data.live_weighing_id==="101"));
+ reset();
+ assert.match(source,/this\.competitionSummary\.fishSummary/);
+ console.log("PASS 0413: shared seat summary, canonical fish selection and reward request without duplicate catch ID.");
  console.log("PASS 0411: release compatibility, catalog, reward presets and weekday payload, comma/caret/decimal rejection, partial/group and single collection, overnight receive, manual end, shared embedded compact forms.");
 }finally{m.willDestroy();}

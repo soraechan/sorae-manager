@@ -44,27 +44,43 @@ module ::SoraeManager
     # Read-only preview using the exact server schedule and historical snapshot.
     def reward_options
       v = open_visit
-      check!(!v.tournament_links.exists?, "Lượt có liên kết giải.")
       kind = str("kind",12,required:true)
       check!(%w[flip ring].include?(kind) && ModulePolicy.on?(@p,kind) && ModulePolicy.on?(@p,"catch"),"Chức năng chưa bật.")
       f = item(@p.fish_types.where(catalog_active:true),"fish_type_id")
       at = managed_time
-      c = optional_id("catch_id") && v.catches.where(voided_at:nil).find(optional_id("catch_id"))
+      live = live_reward_source(v, f, kind)
+      c = live ? v.catches.find_by(live_weighing_id:live.id,voided_at:nil) : optional_id("catch_id") && v.catches.where(voided_at:nil,live_weighing_id:nil).find(optional_id("catch_id"))
       check!(!c || c.fish_type_id==f.id || (c.fish_type_id.nil? && c.species.to_s.casecmp?(f.name)), "Cá không khớp loại.")
       m = c && @p.fish_movements.find_by(catch_id:c.id,kind:"catch")
       return [] if m && (m.outcome=="void" || (kind=="flip" && (%w[buy_trang buy_lake keep].include?(m.outcome) || @p.reward_claims.where(fish_movement_id:m.id,kind:"flip",voided_at:nil).exists?)))
       rules = if kind=="ring" && m && m.reward_snapshot.any? { |r| r["kind"]==kind }
         m.reward_snapshot.select { |r| r["kind"]==kind }
       else
-        reward_snapshot(f.id,kind=="ring" && c ? (m&.occurred_at || c.occurred_at || c.created_at) : at,[kind])
+        reward_snapshot(f.id,kind=="ring" && live ? (live.caught_at || live.weighed_at) : kind=="ring" && c ? (m&.occurred_at || c.occurred_at || c.created_at) : at,[kind])
       end
       rules.select do |r|
         cap = r["limit_count"]
-        (!cap || @p.reward_claims.where(reward_rule_id:r["id"],voided_at:nil).sum(:quantity)<cap) && !(kind=="ring" && r["track_stock"] && m && @p.reward_claims.where(fish_movement_id:m.id,reward_rule_id:r["id"],voided_at:nil).exists?)
+        (!cap || @p.reward_claims.where(reward_rule_id:r["id"],voided_at:nil).sum(:quantity)<cap) && !(kind=="ring" && (r["track_stock"] || live) && m && @p.reward_claims.where(fish_movement_id:m.id,reward_rule_id:r["id"],voided_at:nil).exists?)
       end
     end
 
     private
+
+    def live_reward_source(v, f, kind)
+      link = v.tournament_links.find_by(released_at:nil)
+      id = optional_id("live_weighing_id")
+      if !link
+        check!(!id, "Cá không thuộc lượt đang liên kết giải.")
+        return nil
+      end
+      check!(ModulePolicy.owner?(@p,@actor), "Chỉ chủ hồ được ghi thưởng cá của giải.")
+      check!(id && @data["catch_id"].blank? && TournamentBridge.full_supported?, "Chọn cá đã báo trong giải; không tạo cá lần hai.")
+      t = TournamentBridge.event_scope(@p).find(link.tournament_id)
+      fish = t.weighings.valid_records.where(manager_visit_id:v.id,seat:link.seat).find_by(id:id)
+      check!(fish && fish.species.to_s.strip.casecmp?(f.name.to_s.strip), "Cá không thuộc lượt hoặc không khớp loại. Kiểm tra nhật ký giải.")
+      check!(kind!="ring" || !fish.confirmed_window?, "Cá chưa có giờ lên chính xác. Xác minh giờ tại nhật ký trước khi xét khuyên.")
+      fish
+    end
 
     def check!(condition, message)
       raise RuleError, message unless condition
