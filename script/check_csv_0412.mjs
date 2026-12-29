@@ -1,0 +1,13 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+const src=fs.readFileSync(new URL("../assets/javascripts/discourse/components/sorae-csv-download.gjs",import.meta.url),"utf8");
+const code=src.replace(/^import .*$/gm,"").replace(/<template>[\s\S]*?<\/template>/g,"").replace(/@(tracked|action)\s+/g,"").replace("export default class","class");
+let type="text/csv; charset=utf-8",ok=true,clicks=0,requests=0;
+const CSV=new Function("Component","window","fetch","document","navigator","File",code+";return SoraeCsvDownload;")(class{constructor(args){this.args=args;}}, {location:{origin:"https://sorae.example"}},async()=>{requests++;return {ok,headers:{get:k=>k==="content-type"?type:'attachment; filename="report.csv"'},blob:async()=>new Blob(["a,b\n1,2"],{type})}}, {createElement:()=>({click(){clicks++},remove(){}}),body:{appendChild(){}}},{},undefined);
+const c=new CSV({path:"/report.csv"});await c.download();assert.ok(c.ready);assert.equal(c.name,"report.csv");assert.equal(clicks,1);
+c.args.path="/finance.csv";assert.equal(c.ready,false);await c.download();assert.ok(c.ready);assert.equal(clicks,2);
+type="text/html";await c.download();assert.equal(c.ready,false);assert.ok(c.error);assert.equal(clicks,2);
+type="text/csv";ok=false;await c.download();assert.ok(c.error);assert.equal(clicks,2);
+c.args.path="https://other.example/export.csv";const before=requests;await c.download();assert.equal(requests,before);assert.ok(c.error);
+c.clear();
+console.log("PASS 0412: CSV success, changed filter, invalid response, HTTP failure and origin validation.");

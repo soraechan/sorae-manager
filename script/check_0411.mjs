@@ -55,6 +55,6 @@ try{
  change("start_day","2026-12-29");change("start_clock0410","23:30");assert.equal(m.endValue,"2026-12-30T04:30");
  assert.equal(m.receiveClockValid0411,true);m.toggleEnd();change("end_clock0410","05:00");assert.equal(m.endValue,"2026-12-30T05:00");change("end_clock0410","25:00");assert.equal(m.saveBlocked,true);m.toggleEnd();assert.equal(m.endValue,"2026-12-30T04:30");
  await m.save(ev);p=JSON.parse(m.pending.payload);assert.equal(p.started_at,"2026-12-29T23:30");assert.equal(p.ends_at,"2026-12-30T04:30");assert.ok(!("start_clock0410" in p));reset();
- const embedded=Object.create(m);Object.defineProperty(embedded,"args",{value:{embedded:true}});embedded.form={op:"receive"};assert.equal(embedded.receive0411,false);
- console.log("PASS 0411: release compatibility, catalog, reward presets and weekday payload, comma/caret/decimal rejection, partial/group and single collection, overnight receive, manual end, embedded guard.");
+ const embedded=Object.create(m);Object.defineProperty(embedded,"args",{value:{embedded:true}});embedded.form={op:"receive"};assert.equal(embedded.receive0411,true);embedded.form={op:"pay"};assert.equal(embedded.payment0411,true);embedded.form={op:"grant_visit_reward"};assert.equal(embedded.compact0410,true);
+ console.log("PASS 0411: release compatibility, catalog, reward presets and weekday payload, comma/caret/decimal rejection, partial/group and single collection, overnight receive, manual end, shared embedded compact forms.");
 }finally{m.willDestroy();}

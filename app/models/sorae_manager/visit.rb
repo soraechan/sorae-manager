@@ -20,7 +20,7 @@ module ::SoraeManager
     end
 
     def calculate_total
-      active_lines.sum("unit_price * quantity")
+      active_lines.sum("unit_price * quantity").to_i
     end
   end
 end
