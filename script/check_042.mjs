@@ -20,16 +20,22 @@ try{
 m.now=Date.parse("2026-12-24T12:00:00Z");m.pondId="1";
 m.data={pond:{id:1},profile:{seat_count:6,warning_minutes:15,revision:7},visits:[rows[0],rows[1],rows[3],{...rows[1],id:16,seat:4},{...rows[0],id:17,seat:5,balance:10000}],bookings:[{id:1,seat:6}],calendar_bookings:[],protected_seats:[4],live_events:[],customers:[],plans:[],products:[],categories:[]};
 m.openForm("batch_release");
-assert.deepEqual(m.bulkCandidates.map(v=>v.id),[11,12,17]);
+assert.deepEqual(m.bulkCandidates.map(v=>v.id),[11,12,14,17]);
 assert.equal(m.bulkSeatRows.length,6);
-assert.ok(m.bulkSeatRows.filter(x=>x.blocked).every(x=>[3,4,6].includes(x.number)));
+assert.ok(m.bulkSeatRows.filter(x=>x.blocked).every(x=>[4,6].includes(x.number)));
 m.bulkSelect("paid");assert.deepEqual(m.bulkIds,[11]);
 m.bulkSelect("expired");assert.deepEqual(m.bulkIds,[11,17]);
-m.bulkSelect("all");assert.deepEqual(m.bulkIds,[11,12,17]);assert.equal(m.bulkDebt,money(350000));assert.equal(m.bulkUnpaidCount,2);
+m.bulkSelect("all");assert.deepEqual(m.bulkIds,[11,12,14,17]);assert.equal(m.bulkDebt,money(350000));assert.equal(m.bulkUnpaidCount,2);
 assert.equal(m.bulkBlocked,true);
 m.draft={...m.draft,confirm_release:true,confirm_unpaid:true};assert.equal(m.bulkBlocked,false);
 m.bulkToggle(12);assert.equal(m.bulkBlocked,true);assert.equal(m.draft.confirm_unpaid,false);
 m.bulkSelect("clear");assert.deepEqual(m.bulkIds,[]);
+m.data.visits[2].tournament_id=51;
+m.data.protected_seat_events={3:[51],4:[52]};
+assert.ok(m.bulkCandidates.some(v=>v.id===14));
+m.data.protected_seat_events[3]=[51,52];assert.ok(!m.bulkCandidates.some(v=>v.id===14));
+m.data.protected_seat_events[3]=[51];m.data.extension={owner:false};assert.ok(!m.bulkCandidates.some(v=>v.id===14));m.data.extension={owner:true};
+
 m.reset();m.selected=2;m.openForm("release_unpaid");assert.equal(m.draft.visit_id,12);assert.equal(m.draft.confirm_unpaid,false);
 m.reset();
 await m.syncBillBoard();assert.equal(ajaxCalls[0][0],"/quan-ly-ho-cau/ponds/1/billing.json");
@@ -49,7 +55,9 @@ m.pending=null;m.reset();
 m.data.profile.revision=8;assert.equal(m.billPayBlocked,true);
 m.business={services:[{name:"A",quantity:0},{name:"B",quantity:0}],seats:[{seat:1,count:10},{seat:2,count:5}]};
 assert.deepEqual(m.businessServiceBars.map(r=>r.bar),[0,0]);assert.deepEqual(m.businessSeatBars.map(r=>r.bar),[100,50]);assert.deepEqual(m.business.seats.map(r=>r.count),[10,5]);
-assert.match(source,/\{\{#unless this\.embedded\}\}\{\{#if this\.historyOpen\}\}[\s\S]*?<section class="sm-panel sm-billing sm0410-billing"/);
+// The history modal became shared (including embedded mode) before v0.4.19.
+assert.match(source,/\{\{#if this\.historyOpen\}\}[\s\S]*?<section class="sm-panel sm-history-dialog"/);
+assert.match(source,/\{\{#unless this\.embedded\}\}<section class="sm-panel sm-billing sm0410-billing"/);
 assert.match(source,/class="sm-end-actions"/);
 console.log("PASS 042: bulk eligibility/confirmation, stable invoice identity, partial/group collection, default unnamed payer, stale board, zero-safe bars, standalone markup.");
 }finally{m.willDestroy();}

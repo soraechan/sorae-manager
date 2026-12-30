@@ -58,11 +58,16 @@ module ::SoraeManager
       check!(ids.all? { |id| /\A\d{1,15}\z/.match?(id.to_s) } && ids.map(&:to_i).uniq.length == ids.length, "Danh sách lượt không hợp lệ.")
       rows = @p.visits.where(id: ids, status: "open").order(:id).to_a
       check!(rows.length == ids.length, "Trạng thái ô đã thay đổi.")
-      # Active ordinary sessions may be released only after explicit confirmation.
-      check!(rows.all? { |v| !v.tournament_links.where(released_at: nil).exists? }, "Có ô đang liên kết chương trình.")
+      # A linked visit may be checked out through the same bridge as single-seat
+      # release. Never clear a reserved/occupied seat belonging to another event.
       running = TournamentBridge.event_scope(@p).where(deleted_at: nil,status: %w[open closed running settling]).order(:id).lock.to_a.select { |t| %w[running settling].include?(t.status) }
-      protected_seats = running.flat_map { |t| t.seat_assignments.booked.pluck(:seat) }.uniq
-      check!(rows.none? { |v| protected_seats.include?(v.seat) }, "Có ô đang được giữ trong giải; không trả hàng loạt.")
+      running.each do |t|
+        protected_seats = t.seat_assignments.booked.pluck(:seat)
+        rows.select { |v| protected_seats.include?(v.seat) }.each do |v|
+          link = v.tournament_links.find_by(released_at: nil)
+          check!(link && link.tournament_id == t.id && link.seat == v.seat, "Ô đang được giữ trong giải khác hoặc chưa liên kết đúng lượt. Kiểm tra trước khi trả.")
+        end
+      end
       check!(@data["confirm_unpaid"] == true || rows.all? { |v| v.balance.zero? }, "Xác nhận giữ công nợ của các ô chưa thu đủ.")
       details = rows.map { |v| { visit_id: v.id, seat: v.seat, balance: v.balance } }
       rows.each { |v| close_visit!(v) }

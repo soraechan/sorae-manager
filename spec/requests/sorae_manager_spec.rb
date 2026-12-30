@@ -246,7 +246,7 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     get "#{base}/ponds/#{pond.id}/catch-log.json", params: {day:day.iso8601}
     expect(response.status).to eq(200)
     expect(response.parsed_body["fish_count"]).to eq(1)
-    expect(response.parsed_body["rows"]).to contain_exactly(a_hash_including("id"=>"live:#{live.id}","source"=>"live","editable"=>false))
+    expect(response.parsed_body["rows"]).to contain_exactly(a_hash_including("id"=>"live:#{live.id}","source"=>"live","editable"=>false,"tournament_title"=>t.title,"tournament_slug"=>t.public_slug))
     shadow.destroy!
     get "#{base}/ponds/#{pond.id}.json"
     expect(response.parsed_body["visits"].first["fish_count"]).to eq(1)
@@ -260,11 +260,37 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     expect(response.body).not_to include("0912345678", "guest_phone")
     get "/giai-dau/#{t.id}.json", params: { manager_pond_id: pond.id }
     expect(response.parsed_body["can_manage"]).to eq(true)
-    success(p, "release", { visit_id: v.id })
-    expect(t.seat_assignments.find_by!(seat: 1).occupied?).to eq(false)
-    success(p,"receive",{seat:1,plan_id:plan.id,tournament_id:t.id,guest_name:"Khách mới",fee_mode:"base"})
+    success(p, "receive", {seat:2, plan_id:plan.id, tournament_id:t.id, guest_name:"Khách còn nợ"})
+    debt = p.visits.find_by!(seat:2, status:"open")
+    balance = debt.balance
+    payload = {visit_ids:[v.id,debt.id], confirm_release:true, confirm_unpaid:false}
+    command(p, "batch_release", payload)
+    expect(response.status).to eq(422)
+    expect(v.reload.status).to eq("open")
+    expect(debt.reload.status).to eq("open")
+    key, revision = SecureRandom.uuid, p.reload.revision
+    payload[:confirm_unpaid] = true
+    2.times { success(p, "batch_release", payload, key:key, revision:revision) }
+    expect(v.reload.status).to eq("paid")
+    expect(v.paid_amount).to eq(320_000)
+    expect(debt.reload.status).to eq("released")
+    expect(debt.balance).to eq(balance)
+    expect(debt.payments.count).to eq(0)
+    expect(t.seat_assignments.where(seat:[1,2],occupied:true)).to be_empty
+    expect(v.tournament_links.first.released_at).to be_present
+    expect(live.reload.manager_visit_id).to eq(v.id)
+    expect(t.weighings.valid_records.count).to eq(1)
+    # A new ordinary visit is allowed, but entering the same competition again
+    # must not inherit a seat-based prize or the old catch.
+    command(p,"receive",{seat:1,plan_id:plan.id,tournament_id:t.id,guest_name:"Khách mới",fee_mode:"base"})
+    expect(response.status).to eq(422)
+    expect(p.visits.where(seat:1,status:"open")).to be_empty
+    command(p,"book",{seat:2,tournament_id:t.id,guest_name:"Khách mới",arrival_at:local.call(10.minutes.from_now)})
+    expect(response.status).to eq(422)
+    success(p,"receive",{seat:1,plan_id:plan.id,guest_name:"Khách mới"})
+    expect(p.visits.find_by!(seat:1,status:"open").tournament_links).to be_empty
     get "/giai-dau/#{t.id}.json"
-    expect(response.parsed_body["seats"].first["public_angler"]).to eq("Khách mới")
+    expect(response.parsed_body["seats"].first["public_angler"]).not_to eq("Khách mới")
     expect(response.parsed_body["history"].first["public_angler"]).to eq("Anh Cường")
     sign_in(other_owner)
     get "/giai-dau/#{t.id}.json", params: { manager_pond_id: pond.id }

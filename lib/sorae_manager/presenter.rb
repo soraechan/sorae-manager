@@ -155,7 +155,11 @@ module ::SoraeManager
       end
       debts = @p.visits.where(status: "released").order(closed_at: :desc, id: :desc)
       customer_debt = BusinessReport.debt_totals(@p)
-      protected_seats = TournamentBridge.event_scope(@p).where(deleted_at: nil,status: %w[running settling]).flat_map { |t| t.seat_assignments.booked.pluck(:seat) }.uniq
+      protected_seat_events = Hash.new { |h,k| h[k] = [] }
+      TournamentBridge.event_scope(@p).where(deleted_at: nil,status: %w[running settling]).each do |t|
+        t.seat_assignments.booked.pluck(:seat).each { |seat| protected_seat_events[seat] << t.id }
+      end
+      protected_seats = protected_seat_events.keys
       stats = @p.visits.where.not(status: "cancelled").group(:customer_id).sum(:paid_amount)
       counts = @p.visits.where(status: "paid").group(:customer_id).count
       dates = @p.visits.where(status: "paid").group(:customer_id).maximum(:closed_at)
@@ -185,7 +189,7 @@ module ::SoraeManager
         full_integration_available: TournamentBridge.full_supported?,
         bookings: @p.bookings.where(status: "reserved").where("ends_at IS NULL OR tournament_id IS NOT NULL").order(:seat).map { |r| BusinessReport.booking_row(r) },
         calendar_bookings: @p.bookings.where(status: "reserved").where.not(ends_at: nil).order(:arrival_at,:id).limit(1000).map { |r| BusinessReport.booking_row(r) },
-        protected_seats: protected_seats,
+        protected_seats: protected_seats, protected_seat_events: protected_seat_events,
         booking_total: @p.bookings.where(status: "reserved").count,
         fish_types: @p.fish_types.order(:name,:id).map { |r| r.slice(:id,:name,:buy_price,:wholesale_price,:retail_price,:buy_active,:stock_grams,:stock_cost,:catalog_active,:catalog_group) },
         fish_documents: @p.fish_documents.order(id: :desc).limit(100).map { |r| BusinessReport.fish_row(r) },

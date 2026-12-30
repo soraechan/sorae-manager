@@ -863,3 +863,32 @@
     .sm-event-filters input,.sm-event-filters select { font-size:16px; }
   }
 }
+
+/* 0.4.20: unified catch log. Actual journal entries only; no placeholder photos. */
+.sm048-log { container-type:inline-size; }
+.sm048-log .sm048-log-row {
+  grid-template-columns: minmax(52px,68px) minmax(0,1.2fr) minmax(0,1fr) minmax(0,auto);
+  gap:10px; padding:9px; align-items:center;
+  min-width:0;
+}
+.sm420-log-meta { min-width:0; overflow-wrap:anywhere; }
+.sm420-log-meta strong,.sm420-log-meta small,.sm420-log-meta a { display:block; }
+.sm420-log-meta a { color:var(--tertiary); line-height:1.35; }
+.sm420-log-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:8px; min-width:0; }
+.sm420-log-photos { display:flex; flex-wrap:wrap; gap:4px; max-width:154px; }
+.sm420-log-photos a { display:block; flex:0 0 48px; border-radius:6px; overflow:hidden; border:1px solid var(--primary-low); }
+.sm420-log-photos img { display:block; width:48px; height:48px; object-fit:cover; }
+@media (max-width: 650px) {
+  .sm048-log .sm048-log-row { grid-template-columns: minmax(48px,60px) minmax(0,1fr); gap:6px 9px; }
+  .sm048-log .sm048-log-text { grid-column:2; }
+  .sm420-log-meta { grid-column:2; }
+  .sm420-log-actions { grid-column:2; justify-content:flex-start; }
+  .sm420-log-actions:empty { display:none; }
+}
+@container (max-width: 560px) {
+  .sm048-log .sm048-log-row { grid-template-columns: minmax(48px,60px) minmax(0,1fr); gap:6px 9px; }
+  .sm048-log .sm048-log-text { grid-column:2; }
+  .sm420-log-meta { grid-column:2; }
+  .sm420-log-actions { grid-column:2; justify-content:flex-start; }
+  .sm420-log-actions:empty { display:none; }
+}

@@ -122,7 +122,7 @@ module ::SoraeManager
         photos[e.details["catch_id"].to_i].concat(Array(e.details["image_ids"]))
       end if ids.any?
       uploads = ::Upload.where(id:rows.map { |r| r["photo_upload_id"] }.compact).index_by(&:id)
-      slugs = live_ready ? ::SoraeTournaments::Tournament.where(pond_id:@p.pond_id,id:rows.map { |r| r["tournament_id"] }.compact).pluck(:id,:public_slug).to_h : {}
+      programs = live_ready ? ::SoraeTournaments::Tournament.where(pond_id:@p.pond_id,deleted_at:nil,id:rows.map { |r| r["tournament_id"] }.compact).pluck(:id,:public_slug,:title).to_h { |id,slug,title| [id,{slug:slug,title:title}] } : {}
       # SQL timestamps are UTC in Discourse; serialize explicitly rather than
       # relying on the driver's timestamp-without-timezone representation.
       result = rows.map do |r|
@@ -135,7 +135,8 @@ module ::SoraeManager
           image_ids:photos[live ? shadows[id] : id].uniq.last(6), photo_url:(Discourse.store.cdn_url(upload.url) if upload && !upload.secure?),
           species:r["species"], quantity:r["quantity"], grams:r["grams"], outcome:r["outcome"],
           at:time.respond_to?(:utc) ? time.utc.iso8601 : Time.find_zone!("UTC").parse(time.to_s).utc.iso8601,
-          tournament_id:r["tournament_id"], tournament_slug:slugs[r["tournament_id"]] }
+          tournament_id:r["tournament_id"], tournament_slug:programs.dig(r["tournament_id"],:slug),
+          tournament_title:programs.dig(r["tournament_id"],:title) }
       end
       summary.symbolize_keys.transform_values(&:to_i).merge(day:day.iso8601, page:page, groups:groups, rows:result)
     end
@@ -158,7 +159,7 @@ module ::SoraeManager
       rules = @p.reward_rules.order(priority: :desc,id: :desc).map do |r|
         r.attributes.merge("ring_lake"=>ring_lake.fetch(r.id,0),"ring_store"=>ring_store.fetch(r.id,0),"ring_awarded"=>ring_awarded.fetch(r.id,0))
       end
-      { release: "0.4.19", owner: owner, permissions: owner ? [] : ModulePolicy.permissions(@p,actor), enabled: enabled,
+      { release: "0.4.20", owner: owner, permissions: owner ? [] : ModulePolicy.permissions(@p,actor), enabled: enabled,
         nav: ModulePolicy.order(@p,"nav",ModulePolicy::NAV),quick: ModulePolicy.order(@p,"quick",ModulePolicy::QUICK),
         hidden_nav: ModulePolicy.hidden_nav(@p), overview_mode: ModulePolicy.overview_mode(@p),
         hidden_quick: ModulePolicy.hidden_quick(@p),
@@ -193,7 +194,7 @@ module ::SoraeManager
         now: Time.current.iso8601, staff_limited: true,
         visits: visits.map { |v| cash ? Presenter.new(@p).visit_row(v).slice(:id,:seat,:started_at,:ends_at,:balance,:subtotal,:paid_amount,:award_credit,:deposit_credit,:fish_credit,:debt_waiver,:discount,:status,:fish_count) : v.slice(:id,:seat,:started_at,:ends_at) },
         operational_staff: operational, cash_staff: cash,
-        bookings: [], extension: { release: "0.4.19", owner: false,permissions: perms,enabled: ModulePolicy.settings(@p),
+        bookings: [], extension: { release: "0.4.20", owner: false,permissions: perms,enabled: ModulePolicy.settings(@p),
           hidden_nav: ModulePolicy.hidden_nav(@p), overview_mode: ModulePolicy.overview_mode(@p),
         hidden_quick: ModulePolicy.hidden_quick(@p), quick:ModulePolicy.order(@p,"quick",ModulePolicy::QUICK),
           types: @p.fish_types.where(catalog_active:true).order(:name).map { |f| f.slice(:id,:name,:tracking_unit,:inventory_ready,:catalog_active,:catalog_group) } } }

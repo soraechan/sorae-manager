@@ -27,6 +27,18 @@ module ::SoraeManager
       ::SoraeTournaments::Tournament.where(pond_id: profile.pond_id, owner_id: profile.pond.owner_id)
     end
 
+    # Competition rankings and manual prizes are keyed by physical seat, not
+    # visit. An already-used seat cannot score for a replacement guest in the
+    # same running competition. Daily events and ordinary fishing stay reusable.
+    def self.check_competition_seat!(t, seat)
+      return unless t.competition? && %w[running settling].include?(t.status)
+      cutoff = t.actual_started_at || t.starts_at
+      released = TournamentVisit.where(tournament_id: t.id, seat: seat).where.not(released_at: nil)
+      prior = released.where("released_at >= ?", cutoff).exists?
+      scored = released.exists? && t.weighings.valid_records.exists?(seat: seat)
+      require!(!prior && !scored, "Ô đã có lượt hoặc thành tích trong giải này. Có thể nhận ô ngoài giải; không nhận người mới vào cùng giải.")
+    end
+
     def self.book!(profile, booking, actor)
       return if booking.tournament_id.nil?
       require!(full_supported?, "Cần cập nhật SORAE TRỰC TIẾP v0.1.28 để đồng bộ đặt ô.")
@@ -37,6 +49,7 @@ module ::SoraeManager
         require!(booking.seat.between?(1, [t.capacity, profile.seat_count].min), "Ô không có trong cả sơ đồ hồ và giải đấu.")
         require!(booking.arrival_at < t.ends_at, "Giờ đến phải trước giờ hết chương trình.")
         require!(!t.seat_assignments.booked.exists?(seat: booking.seat), "Ô giải đã có khách hoặc được đặt trước.")
+        check_competition_seat!(t, booking.seat)
         row = t.seat_assignments.find_or_initialize_by(seat: booking.seat)
         # Booking names/notes never copied into the public Live system.
         row.update!(reserved: true, occupied: false, reservation_name: nil, reservation_note: nil,
@@ -63,6 +76,7 @@ module ::SoraeManager
       t.with_lock do
         require!(target.between?(1, [t.capacity, profile.seat_count].min), "Ô đích không có trong cả sơ đồ hồ và giải đấu.")
         require!(%w[open running].include?(t.status) && !t.seat_assignments.booked.exists?(seat: target), "Không đổi ô đặt của giải đã hết giờ hoặc ô đích không trống.")
+        check_competition_seat!(t, target)
         row = t.seat_assignments.find_by!(seat: booking.seat)
         require!(row.reserved? && !row.occupied?, "Ô đặt giải đã thay đổi.")
         dest = t.seat_assignments.find_or_initialize_by(seat: target)
@@ -115,6 +129,7 @@ module ::SoraeManager
           "Chỉ liên kết chương trình chưa hết giờ của đúng hồ (giải đăng ký cần bốc thăm trước).")
         require!(visit.seat.between?(1, [t.capacity, profile.seat_count].min), "Ô không có trong cả sơ đồ hồ và giải đấu.")
         require!(!visit.tournament_links.exists?, "Lượt câu đã liên kết chương trình. Không tự sao chép sang giải khác.")
+        check_competition_seat!(t, visit.seat)
         row = nil
         if t.live?
           row = t.seat_assignments.find_or_initialize_by(seat: visit.seat)

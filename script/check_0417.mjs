@@ -5,7 +5,7 @@ const source=fs.readFileSync(new URL("../assets/javascripts/discourse/components
 const js=source.replace(/^import .*;\s*$/gm,"").replace(/<template>[\s\S]*<\/template>/,"").replace(/@(tracked|action)\s+/g,"").replace("export default class","return class");
 class Component{constructor(args){this.args=args;}willDestroy(){}}
 const requests=[];
-const ajax=async(url,opts)=>{requests.push([url,opts]);if(url.includes("catch-log"))return {page:Number(opts.data.page),total:75,fish_count:82,grams:12000,seats:4,unweighed:3,groups:[{name:"Cá chép",quantity:82}],rows:[{id:"live:1",source:"live",tournament_slug:"ho-giai-2026",seat:1,quantity:1,species:"Cá chép",grams:2000,editable:false,at:"2026-12-28T02:00:00Z"}]};if(url.includes("reward-options"))return {rules:Number(opts.data.fish_type_id)===5?[{id:6,kind:"flip",fish_type_id:5,name:"Bú bình",amount:350000,schedule:{price_unit:"head"}}]:[]};return {audits:[],audit_page:1,audit_size:20,audit_total:0};};
+const ajax=async(url,opts)=>{requests.push([url,opts]);if(url.includes("catch-log"))return {page:Number(opts.data.page),total:75,fish_count:82,grams:12000,seats:4,unweighed:3,groups:[{name:"Cá chép",quantity:82}],rows:[{id:"live:1",source:"live",tournament_slug:"ho-giai-2026",tournament_title:"Săn chép to – chép nhỏ",photo_url:"/uploads/example.jpg",seat:1,quantity:1,species:"Cá chép",grams:2000,editable:false,at:"2026-12-28T02:00:00Z"}]};if(url.includes("reward-options"))return {rules:Number(opts.data.fish_type_id)===5?[{id:6,kind:"flip",fish_type_id:5,name:"Bú bình",amount:350000,schedule:{price_unit:"head"}}]:[]};return {audits:[],audit_page:1,audit_size:20,audit_total:0};};
 const Manager=new Function("Component","money","localDate","stamp","clock","duration","seatRows","activeCatalog","field","makeRequest","ajax",js)(Component,money,localDate,stamp,clock,duration,seatRows,activeCatalog,field,makeRequest,ajax);
 globalThis.window={confirm:()=>true,matchMedia:()=>({matches:false})};
 globalThis.requestAnimationFrame=()=>0;globalThis.document={hidden:false};
@@ -19,7 +19,7 @@ try{
  m.data={pond:{id:4,name:"Hồ thử"},profile:{seat_count:3,revision:2,warning_minutes:30},visits:[visit],bookings:[],customers:[],categories:[],products:[],plans:[],live_events:[],summary:{occupied:1},extension:{release:"0.4.10",owner:true,enabled,types,members:[],nav:m.navOrder.map(r=>r.id),quick:m.quickOrder.map(r=>r.id),daily_log:{total:2,groups:[{name:"Trắm đen",quantity:1},{name:"Cá chép",quantity:2}],rows:[catchRow,{...catchRow,id:8,species:"Cá chép",quantity:2,guest:"",fish_type_id:9}]},rules:[{id:6,kind:"flip",fish_type_id:5,name:"Bú bình",amount:350000,active:true,schedule:{price_unit:"head"}}]}};
 
  m.selected=1;
- m.data.extension.release="0.4.17";
+ m.data.extension.release="0.4.20";
  Object.assign(m.data.extension.enabled,{inventory:false,overview:false,catch:false,services:true});
  m.data.extension.daily_log={total:0,fish_count:0,groups:[],rows:[]};
  assert.equal(m.showOverview,true);
@@ -28,6 +28,11 @@ try{
  assert.deepEqual(requests.at(-1)[1].data,{day:"2026-12-28",seat:"1",species:"Cá chép",weighed:"yes",page:2});
  assert.equal(m.fishLogMetrics[0].value,82);
  assert.equal(m.fishLogRows[0].journalLink,"/giai-dau/ho-giai-2026");
+ assert.equal(m.fishLogRows[0].tournamentName,"Săn chép to – chép nhỏ");
+ assert.deepEqual(m.fishLogRows[0].images,[{id:"live-photo",url:"/uploads/example.jpg"}]);
+ m.fishLogData={...m.fishLogData,rows:[{...m.fishLogData.rows[0],photo_url:null}]};
+ assert.deepEqual(m.fishLogRows[0].images,[]);
+ assert.match(source,/sm420-log-photos/);assert.match(source,/{{r.tournamentName}}/);
  assert.equal(m.fishLogPrev,true);assert.equal(m.fishLogMore,false);
  m.resetFishLog();assert.equal(m.fishLogDay,"");assert.equal(m.fishLogData,null);
  m.data.staff_limited=true;const n=requests.length;await m.loadCatchLog(1);assert.equal(requests.length,n);assert.equal(m.showOverview,false);
