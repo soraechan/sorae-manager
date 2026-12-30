@@ -9,7 +9,9 @@ module ::SoraeManager
     PAGE_SIZE = 50
 
     def self.pond_row(pond, profile_id = nil)
-      { id: pond.id, name: pond.name, address: pond.address, slug: pond.slug, configured: profile_id.present? }
+      logo = pond.respond_to?(:logo_upload) ? pond.logo_upload : nil
+      { id: pond.id, name: pond.name, address: pond.address, slug: pond.slug, configured: profile_id.present?,
+        logo_url: logo && !logo.secure? ? Discourse.store.cdn_url(logo.url) : nil }
     end
 
     def initialize(profile)
@@ -161,7 +163,7 @@ module ::SoraeManager
       events = ::SoraeTournaments::Tournament.where(pond_id: @p.pond_id, owner_id: @p.pond.owner_id, deleted_at: nil)
         .order(Arel.sql("CASE WHEN status IN ('open','running','settling') THEN 0 ELSE 1 END"), starts_at: :desc).limit(100).map do |t|
           policy = policies[t.id]
-          t.slice(:id, :title, :status, :program_kind, :public_slug, :starts_at, :ends_at, :mode, :capacity, :fee_vnd).merge(competition: t.competition?, booked_count: t.seat_assignments.booked.count,
+          t.slice(:id, :title, :status, :program_kind, :public_slug, :starts_at, :ends_at, :actual_started_at, :stopped_at, :mode, :capacity, :fee_vnd).merge(competition: t.competition?, booked_count: t.seat_assignments.booked.count,
             fee_mode: policy&.fee_mode || "base", surcharge: policy&.surcharge || 0, budget: policy&.budget || 0)
         end
       {
