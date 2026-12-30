@@ -32,16 +32,7 @@ module ::SoraeManager
         check!(!::SoraeTournaments::Pond.where(owner_id: pond.owner_id).where.not(id: pond.id).where("lower(name) = lower(?)",name).exists?, "Tên hồ đã tồn tại.")
         pond.update!(name: name, address: address)
         # Keep historical competitions and URLs intact; update active/future snapshots.
-        events = TournamentBridge.event_scope(@p).where(deleted_at: nil, status: %w[open closed running settling])
-        if TournamentBridge.safe_supported?
-          events.order(:id).lock.each do |t|
-            snapshot = ::SoraeTournaments::Safe.snapshot(t)
-            t.update_columns(pond_name: name, address: address, updated_at: Time.current)
-            ::SoraeTournaments::Safe.invalidate!(t, @actor.id, snapshot)
-          end
-        else
-          events.update_all(pond_name: name, address: address, updated_at: Time.current)
-        end
+        TournamentBridge.event_scope(@p).where(deleted_at: nil, status: %w[open closed running settling]).update_all(pond_name: name, address: address, updated_at: Time.current)
       end
       { before: before, after: pond.slice(:name,:address) }
     end

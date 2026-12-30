@@ -23,28 +23,6 @@ module ::SoraeManager
         "Có chương trình dùng sơ đồ chung. Kết thúc chương trình trước khi đổi số ô.")
     end
 
-    def self.safe_supported?
-      defined?(::SoraeTournaments::Safe) && ::SoraeTournaments::Tournament.column_names.include?("safe_state")
-    end
-
-    def self.safe_guard!(t)
-      require!(safe_supported?, "Cập nhật SORAE TRỰC TIẾP v0.1.36 trước khi sử dụng liên kết giải.")
-      begin
-        ::SoraeTournaments::Safe.guard!(t)
-      rescue ::SoraeTournaments::Safe::Error => e
-        raise RuleError, e.message
-      end
-    end
-
-    def self.safe_visit!(visit, reward: false)
-      return unless visit.tournament_links.exists?
-      ids = visit.tournament_links.distinct.pluck(:tournament_id)
-      ::SoraeTournaments::Tournament.where(id: ids).order(:id).lock.each do |t|
-        safe_guard!(t)
-        require!(!reward || t.safe_declaration["reward_type"] != "none", "Giải chưa khai báo phần thưởng.")
-      end
-    end
-
     def self.event_scope(profile)
       ::SoraeTournaments::Tournament.where(pond_id: profile.pond_id, owner_id: profile.pond.owner_id)
     end
@@ -54,7 +32,6 @@ module ::SoraeManager
       require!(full_supported?, "Cần cập nhật SORAE TRỰC TIẾP v0.1.28 để đồng bộ đặt ô.")
       t = event_scope(profile).where(deleted_at: nil).find(booking.tournament_id)
       t.with_lock do
-        safe_guard!(t)
         require!(t.live? && %w[open running].include?(t.status) && Time.current < t.ends_at,
           "Chương trình không còn nhận đặt ô.")
         require!(booking.seat.between?(1, [t.capacity, profile.seat_count].min), "Ô không có trong cả sơ đồ hồ và giải đấu.")
@@ -84,7 +61,6 @@ module ::SoraeManager
       return if booking.tournament_id.nil?
       t = event_scope(profile).find(booking.tournament_id)
       t.with_lock do
-        safe_guard!(t)
         require!(target.between?(1, [t.capacity, profile.seat_count].min), "Ô đích không có trong cả sơ đồ hồ và giải đấu.")
         require!(%w[open running].include?(t.status) && !t.seat_assignments.booked.exists?(seat: target), "Không đổi ô đặt của giải đã hết giờ hoặc ô đích không trống.")
         row = t.seat_assignments.find_by!(seat: booking.seat)
@@ -98,7 +74,6 @@ module ::SoraeManager
 
     def self.edit_session!(visit, start_at, end_at, actor)
       with_link(visit) do |t, link, row|
-        safe_guard!(t)
         next unless row
         # Never invalidate or silently move fish onto a different financial visit.
         fish = t.weighings.valid_records.where(manager_visit_id: visit.id)
@@ -114,7 +89,6 @@ module ::SoraeManager
       require!(supported?, "Cần cập nhật SORAE TRỰC TIẾP.")
       t = event_scope(profile).find(event_id)
       t.with_lock do
-        safe_guard!(t)
         require!(t.deleted_at.nil? && %w[running settling finished].include?(t.status), "Chỉ đối soát chương trình đã/đang thi đấu.")
         require!(visit.closed_at && visit.started_at < t.ends_at && visit.closed_at > t.starts_at && visit.seat <= t.capacity, "Lượt đã trả ô không giao thời gian giải.")
         require!(t.live? || (t.drawn_at && t.approved.exists?(seat: visit.seat)), "Ô đăng ký chưa được duyệt và bốc thăm.")
@@ -136,7 +110,6 @@ module ::SoraeManager
       require!(supported?, "Cần cập nhật SORAE TRỰC TIẾP v0.1.27.")
       t = ::SoraeTournaments::Tournament.where(pond_id: profile.pond_id, owner_id: profile.pond.owner_id, deleted_at: nil).find(event_id)
       t.with_lock do
-        safe_guard!(t)
         allowed_status = t.live? ? %w[open running] : %w[closed running]
         require!(t.deleted_at.nil? && t.pond_id == profile.pond_id && allowed_status.include?(t.status) && Time.current < t.ends_at,
           "Chỉ liên kết chương trình chưa hết giờ của đúng hồ (giải đăng ký cần bốc thăm trước).")
@@ -153,8 +126,6 @@ module ::SoraeManager
         end
         require!(visit.started_at <= t.ends_at && visit.ends_at > t.starts_at, "Ca câu không giao thời gian chương trình.")
         require!(%w[base surcharge free].include?(fee_mode), "Chế độ phí giải không hợp lệ.")
-        reviewed = ::SoraeTournaments::Safe.finance(t)
-        require!(fee_mode == reviewed["fee_mode"] && surcharge == reviewed["surcharge"], "Phí giải khác hồ sơ duyệt. Cập nhật phí trong Thu chi & gửi duyệt lại.")
         if fee_mode == "surcharge"
           visit.lines.create!(kind: "event_fee", name: "Phí giải: #{t.title}"[0,120], unit: "Lượt", unit_price: surcharge, quantity: 1)
         end
@@ -189,7 +160,6 @@ module ::SoraeManager
 
     def self.extend!(visit, new_end, actor)
       with_link(visit) do |t, link, row|
-        safe_guard!(t)
         next unless row
         row.update!(session_ends_at: new_end, updated_by_id: actor.id)
         log!(t, "extend_session", link.seat, actor, visit.started_at, new_end)
@@ -198,7 +168,6 @@ module ::SoraeManager
 
     def self.move!(visit, number, actor)
       with_link(visit) do |t, link, row|
-        safe_guard!(t)
         require!(row && !t.competition?, "Không đổi ô trong lượt đã liên kết giải đấu.")
         require!(number <= t.capacity && !t.seat_assignments.booked.exists?(seat: number), "Ô đích giải đang bận.")
         target = t.seat_assignments.find_or_initialize_by(seat: number)

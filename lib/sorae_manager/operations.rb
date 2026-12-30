@@ -76,7 +76,6 @@ module ::SoraeManager
       check!(ModulePolicy.owner?(@p,@actor), "Chỉ chủ hồ được ghi thưởng cá của giải.")
       check!(id && @data["catch_id"].blank? && TournamentBridge.full_supported?, "Chọn cá đã báo trong giải; không tạo cá lần hai.")
       t = TournamentBridge.event_scope(@p).find(link.tournament_id)
-      TournamentBridge.safe_guard!(t)
       fish = t.weighings.valid_records.where(manager_visit_id:v.id,seat:link.seat).find_by(id:id)
       check!(fish && fish.species.to_s.strip.casecmp?(f.name.to_s.strip), "Cá không thuộc lượt hoặc không khớp loại. Kiểm tra nhật ký giải.")
       check!(kind!="ring" || !fish.confirmed_window?, "Cá chưa có giờ lên chính xác. Xác minh giờ tại nhật ký trước khi xét khuyên.")
@@ -669,15 +668,9 @@ module ::SoraeManager
       mode = str("fee_mode", 20, required: true)
       check!(%w[base free surcharge].include?(mode), "Chế độ phí không hợp lệ.")
       surcharge = mode == "surcharge" ? int("surcharge", 1, MAX_MONEY) : 0
-      check!(TournamentBridge.safe_supported?, "Cập nhật SORAE TRỰC TIẾP trước khi cấu hình phí.")
-      t.with_lock do
-        check!(t.safe_state != "suspended", "Giải đình chỉ, không chỉnh phí.")
-        before = ::SoraeTournaments::Safe.snapshot(t)
-        r = @p.program_finances.find_or_initialize_by(tournament_id: t.id)
-        r.update!(fee_mode: mode, surcharge: surcharge, budget: int("budget", 0, 100_000_000_000))
-        ::SoraeTournaments::Safe.invalidate!(t, @actor.id, before)
-        { tournament_id: t.id, fee_mode: mode, surcharge: surcharge, budget: r.budget }
-      end
+      r = @p.program_finances.find_or_initialize_by(tournament_id: t.id)
+      r.update!(fee_mode: mode, surcharge: surcharge, budget: int("budget", 0, 100_000_000_000))
+      { tournament_id: t.id, fee_mode: mode, surcharge: surcharge, budget: r.budget }
     end
 
     def cash_method
@@ -695,10 +688,6 @@ module ::SoraeManager
       reference = str("reference", 120)&.downcase
       check!(!reference.to_s.start_with?("sm041:", "sm043:"), "Mã nội bộ được dành riêng.")
       prize = %w[award rung gift].include?(category)
-      if t && prize
-        t.lock!
-        TournamentBridge.safe_guard!(t)
-      end
       check!(!prize || (t && reference.present?), "Chi giải/Rung/quà cần chương trình và mã khoản chi duy nhất.")
       check!(!reference || t, "Mã đối soát chỉ dùng với chương trình.")
       check!(!reference || !@p.expenses.where(tournament_id: t.id, reference: reference, voided_at: nil).exists?, "Mã khoản chi đã tồn tại.")
@@ -750,7 +739,6 @@ module ::SoraeManager
     # are untouched; the same expense ledger owns the cash and credit portions.
     def grant_visit_reward
       v = open_visit
-      TournamentBridge.safe_visit!(v, reward: true)
       kind = str("kind", 20, required: true)
       check!(%w[cash gift].include?(kind), "Chọn Rung tiền hoặc quà hiện vật.")
       if kind == "gift"
