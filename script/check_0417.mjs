@@ -1,0 +1,50 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import {money,localDate,stamp,clock,duration,seatRows,activeCatalog,formField as field,makeRequest} from "../assets/javascripts/discourse/lib/manager-format.js";
+const source=fs.readFileSync(new URL("../assets/javascripts/discourse/components/sorae-manager.gjs",import.meta.url),"utf8");
+const js=source.replace(/^import .*;\s*$/gm,"").replace(/<template>[\s\S]*<\/template>/,"").replace(/@(tracked|action)\s+/g,"").replace("export default class","return class");
+class Component{constructor(args){this.args=args;}willDestroy(){}}
+const requests=[];
+const ajax=async(url,opts)=>{requests.push([url,opts]);if(url.includes("catch-log"))return {page:Number(opts.data.page),total:75,fish_count:82,grams:12000,seats:4,unweighed:3,groups:[{name:"Cá chép",quantity:82}],rows:[{id:"live:1",source:"live",tournament_slug:"ho-giai-2026",seat:1,quantity:1,species:"Cá chép",grams:2000,editable:false,at:"2026-12-28T02:00:00Z"}]};if(url.includes("reward-options"))return {rules:Number(opts.data.fish_type_id)===5?[{id:6,kind:"flip",fish_type_id:5,name:"Bú bình",amount:350000,schedule:{price_unit:"head"}}]:[]};return {audits:[],audit_page:1,audit_size:20,audit_total:0};};
+const Manager=new Function("Component","money","localDate","stamp","clock","duration","seatRows","activeCatalog","field","makeRequest","ajax",js)(Component,money,localDate,stamp,clock,duration,seatRows,activeCatalog,field,makeRequest,ajax);
+globalThis.window={confirm:()=>true,matchMedia:()=>({matches:false})};
+globalThis.requestAnimationFrame=()=>0;globalThis.document={hidden:false};
+const m=new Manager({model:{ponds:[],user_id:1}});
+try{
+ const enabled=Object.fromEntries(m.moduleRows.map(r=>[r.key,true]));
+ m.pondId="4";m.now=Date.parse("2026-12-28T09:05:00+07:00");
+ const types=[{id:5,name:"Trắm đen",catalog_active:true,catalog_group:"black",tracking_unit:"head",inventory_ready:true,lake:20,trang:5},{id:9,name:"Cá chép",catalog_active:true,catalog_group:"carp",tracking_unit:"gram",inventory_ready:true,lake:1000,trang:500}];
+ const catchRow={id:7,visit_id:21,seat:1,guest:"Anh A",fish_type_id:5,species:"Trắm đen",quantity:1,grams:2000,at:"2026-12-28T02:00:00Z",outcome:"reported",editable:true,image_ids:[54]};
+ const visit={id:21,seat:1,guest_name:"Anh A",started_at:"2026-12-28T01:00:00Z",ends_at:"2026-12-28T05:00:00Z",balance:300000,catches:[{id:7,fish_type_id:5,species:"Trắm đen",quantity:1,grams:2000}],visit_reward_summary:{total:350000,offset:300000,cash:0,pending:50000,gift_count:0},visit_reward_rows:[{id:"claim-7",claim_id:7,name:"Bú bình",balance:50000,visit_due:0,at:catchRow.at}]};
+ m.data={pond:{id:4,name:"Hồ thử"},profile:{seat_count:3,revision:2,warning_minutes:30},visits:[visit],bookings:[],customers:[],categories:[],products:[],plans:[],live_events:[],summary:{occupied:1},extension:{release:"0.4.10",owner:true,enabled,types,members:[],nav:m.navOrder.map(r=>r.id),quick:m.quickOrder.map(r=>r.id),daily_log:{total:2,groups:[{name:"Trắm đen",quantity:1},{name:"Cá chép",quantity:2}],rows:[catchRow,{...catchRow,id:8,species:"Cá chép",quantity:2,guest:"",fish_type_id:9}]},rules:[{id:6,kind:"flip",fish_type_id:5,name:"Bú bình",amount:350000,active:true,schedule:{price_unit:"head"}}]}};
+
+ m.selected=1;
+ m.data.extension.release="0.4.17";
+ Object.assign(m.data.extension.enabled,{inventory:false,overview:false,catch:false,services:true});
+ m.data.extension.daily_log={total:0,fish_count:0,groups:[],rows:[]};
+ assert.equal(m.showOverview,true);
+ m.fishLogDay="2026-12-28";m.fishLogSeat="1";m.fishLogWeighed="yes";m.fishLogSpecies="Cá chép";
+ await m.loadCatchLog(2);
+ assert.deepEqual(requests.at(-1)[1].data,{day:"2026-12-28",seat:"1",species:"Cá chép",weighed:"yes",page:2});
+ assert.equal(m.fishLogMetrics[0].value,82);
+ assert.equal(m.fishLogRows[0].journalLink,"/giai-dau/ho-giai-2026");
+ assert.equal(m.fishLogPrev,true);assert.equal(m.fishLogMore,false);
+ m.resetFishLog();assert.equal(m.fishLogDay,"");assert.equal(m.fishLogData,null);
+ m.data.staff_limited=true;const n=requests.length;await m.loadCatchLog(1);assert.equal(requests.length,n);assert.equal(m.showOverview,false);
+ m.data.staff_limited=false;
+ m.data.categories=[{id:1,name:"Nước uống",active:true},{id:2,name:"Mồi & cám",active:true},{id:3,name:"Ẩn",active:false}];
+ m.data.products=Array.from({length:15},(_,i)=>({id:i+1,category_id:i<8?1:i<14?2:3,active:true,name:i===10?"Cám thơm":"SP "+i,price:15000,unit:"Gói"}));
+ m.data.extension.service_usage={11:30,2:5};
+ m.openForm("add_services");
+ assert.equal(m.serviceGroup,"frequent");assert.equal(m.serviceProducts.length,10);assert.equal(m.serviceProducts[0].id,11);
+ assert.equal(m.proofForm,false);
+ m.adjustProduct(11,2);m.setGroup("");assert.equal(m.serviceSections.length,2);assert.ok(m.serviceSections.every(g=>!g.open));
+ m.toggleServiceSection("2");assert.equal(m.serviceSections[1].open,true);
+ m.setGroup("1");m.searchServices({target:{value:"cam thom"}});assert.deepEqual(m.serviceProducts.map(p=>p.id),[11]);assert.equal(m.cartTotal,"30,000đ");
+ m.searchServices({target:{value:""}});assert.equal(m.cartItems[0].quantity,2);
+ assert.doesNotMatch(source,/>Xuất CSV[^<]*</);
+ const rb=fs.readFileSync(new URL("../lib/sorae_manager/extension_presenter.rb",import.meta.url),"utf8");
+ assert.match(rb,/scope = scope.where\(live_weighing_id:nil\) if live_ready/);
+ assert.match(rb,/LEFT JOIN LATERAL/);assert.match(rb,/manager_visit_id/);
+ console.log("PASS 0417: independent fish journal, date/seat/weight/species, pagination, permissions, cross-category search, used products, cart, no service photo/CSV.");
+}finally{m.willDestroy();}

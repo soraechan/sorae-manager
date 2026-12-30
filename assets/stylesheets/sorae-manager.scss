@@ -773,3 +773,59 @@
     .sm-form.sm0415-seat-action :is(input,select,textarea) { font-size:16px; }
   }
 }
+
+/* 0.4.17 – compact sticky pond toolbar, shared service picker, daily journal. */
+.sm-shell .sm-header-v046.sm-header-v0417 {
+  position: sticky; top: var(--header-offset, 60px); z-index: 6;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  gap: .45rem; padding: .45rem .65rem; border: 1px solid #397766;
+  border-radius: .65rem; box-shadow: 0 3px 12px #0002;
+  .sm-header-main { display: flex; align-items: center; gap: .55rem; min-width: 0; }
+  .sm-brand { flex: none; font-size: .7rem; max-width: 8rem; line-height: 1.2; }
+  .sm-header-pond { flex: 1 1 auto; min-width: 0; }
+  .sm-header-pond select { width: 100%; border: 1px solid #589b8a; font-size: 1rem; min-height: 40px; }
+  .sm-header-tools { display: flex; gap: .45rem; }
+  .sm-sync-status { color: #d4f6e9; font-size: .72rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .sm-sync-error { color: #ffd0bc; }
+  .sm-live-link { white-space: nowrap; font-weight: 600; max-width: none; }
+  .sm-header-menu { max-height: min(70vh, 440px); overflow-y: auto; min-width: 190px; max-width: 90vw; }
+  @media(max-width: 700px) {
+    .sm-header-main { flex-direction: column; align-items: stretch; gap: .15rem; }
+    .sm-brand { max-width: none; font-size: .62rem; }
+    .sm-header-tools { display: grid; grid-template-columns: auto auto; align-items: center; gap: .15rem .35rem; }
+    .sm-sync-status { grid-column: 1/-1; text-align: right; }
+    .sm-live-link { font-size: .73rem; }
+    .sm-header-more { min-height: 40px; padding: 0 .4rem; }
+  }
+  @media(max-width: 360px) {
+    padding: .35rem; gap: .25rem;
+    .sm-live-link { font-size: .66rem; }
+    .sm-header-tools { gap: .12rem .25rem; }
+    .sm-header-pond select { font-size: .9rem; }
+  }
+}
+.sm-shell {
+  .sm0417-log-filters { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .45rem; margin: .5rem 0; align-items: end; }
+  .sm0417-log-filters label { min-width: 0; }
+  .sm0417-log-summary { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.35rem; margin:.5rem 0; }
+  .sm0417-log-summary > div { padding:.45rem; }
+  .sm0417-service-section { display: grid; gap: .3rem; min-width: 0; }
+  .sm0417-group-head { display: flex; align-items: center; justify-content: space-between; width: 100%; text-align: start; border: 1px solid var(--primary-low-mid); background: var(--primary-very-low); color: var(--primary); border-radius: .5rem; gap: .4rem; }
+  .sm0417-group-head > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+  .sm0417-cart-row > div { flex: 1; min-width: 0; overflow-wrap:anywhere; }
+  .sm0417-cart-row .btn { min-width: 42px; min-height: 42px; }
+  .sm-form.sm0410-compact.sm0410-service.sm0415-seat-action {
+    overflow: hidden; display: flex; flex-direction: column;
+    > .sm-title, > button[type=submit] { position: static; flex: 0 0 auto; }
+    > fieldset { flex: 1 1 auto; min-height: 0; overflow: auto; }
+    .sm-service-picker { min-width: 0; }
+    .sm-service-product > div { min-width: 0; overflow-wrap: anywhere; }
+    .sm-service-product > .btn { flex-shrink: 0; }
+    .sm-groups { gap: .3rem; }
+    .sm-groups .btn { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+  }
+  @media(max-width: 760px) {
+    .sm0417-log-filters input, .sm0417-log-filters select { font-size: 16px; }
+    .sm0417-log-filters .btn { min-height: 44px; }
+  }
+}

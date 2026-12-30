@@ -15,7 +15,7 @@ module ::SoraeManager
     requires_login
     before_action :privacy
     before_action :authorize!
-    before_action :load_pond, only: [:show, :activate, :command, :report, :finance, :customer_history, :business, :delete_empty_pond, :billing, :billing_detail, :visit_history, :inventory, :seat_history, :private_image, :fish_history, :reward_options]
+    before_action :load_pond, only: [:show, :activate, :command, :report, :finance, :customer_history, :business, :delete_empty_pond, :billing, :billing_detail, :visit_history, :inventory, :seat_history, :private_image, :fish_history, :reward_options, :catch_log]
 
     rescue_from RuleError do |e|
       render json: { errors: [e.message] }, status: e.is_a?(Conflict) ? :conflict : :unprocessable_entity
@@ -323,6 +323,25 @@ module ::SoraeManager
         fish = params[:fish_type_id].presence
         p.fish_types.find(fish) if fish
         render json: ExtensionPresenter.new(p).history(first,last,fish,params[:page].to_i.clamp(1,100_000))
+      end
+    end
+
+    def catch_log
+      p = Profile.find_by!(pond_id: @pond.id)
+      begin
+        day = Date.iso8601(params[:day].presence || Presenter.new(p).today.iso8601)
+        raise ArgumentError unless day.year.between?(2000,2100)
+      rescue ArgumentError,TypeError
+        raise RuleError, "Ngày không hợp lệ."
+      end
+      seat = params[:seat].presence
+      species = params[:species].to_s.strip.presence
+      weighed = params[:weighed].presence
+      raise RuleError,"Bộ lọc không hợp lệ." if (seat && (!/\A[1-9][0-9]{0,2}\z/.match?(seat.to_s) || seat.to_i>500)) || (species && species.length>80) || ![nil,"yes","no"].include?(weighed)
+      p.with_lock do
+        authorize_pond!
+        raise Discourse::InvalidAccess unless ModulePolicy.full_read?(p,current_user)
+        render json: ExtensionPresenter.new(p).daily_log(day,species:species,seat:seat,weighed:weighed,page:params[:page].to_i.clamp(1,100_000))
       end
     end
 

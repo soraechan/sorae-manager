@@ -240,6 +240,14 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
       expect(response.status).to eq(200), response.body
     end
     expect(t.weighings.where(manager_visit_id: v.id).count).to eq(1)
+    live = t.weighings.find_by!(manager_visit_id: v.id)
+    shadow = v.catches.create!(live_weighing_id:live.id,quantity:1,species:live.species,occurred_at:live.weighed_at,reported_seat:v.seat,reported_guest:v.guest_name)
+    day = (live.caught_at || live.weighed_at).in_time_zone("Asia/Ho_Chi_Minh").to_date
+    get "#{base}/ponds/#{pond.id}/catch-log.json", params: {day:day.iso8601}
+    expect(response.status).to eq(200)
+    expect(response.parsed_body["fish_count"]).to eq(1)
+    expect(response.parsed_body["rows"]).to contain_exactly(a_hash_including("id"=>"live:#{live.id}","source"=>"live","editable"=>false))
+    shadow.destroy!
     get "#{base}/ponds/#{pond.id}.json"
     expect(response.parsed_body["visits"].first["fish_count"]).to eq(1)
     get "/giai-dau/#{t.id}.json"
@@ -1124,6 +1132,32 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     SoraeManager::PondLifecycle.process_archive!(a.id, now: p.reload.purge_at + 1.hour)
     expect(SoraeTournaments::Pond.exists?(a.id)).to eq(false)
     expect(SoraeManager::Customer.where(profile_id: p.id)).to be_empty
+  end
+
+  it "v0417 retains the historical fish journal after closing a visit and filters by day, seat, weight and species" do
+    sign_in(owner)
+    p = activate(pond_for(owner,"journal-0417"))
+    catalog(p)
+    success(p,"receive",{seat:1,plan_id:p.plans.first.id,guest_name:"Anh A"})
+    v = p.visits.first
+    success(p,"record_catch",{visit_id:v.id,species:"Cá chép",quantity:1,grams:2000})
+    success(p,"record_catch",{visit_id:v.id,species:"Cá rô",quantity:2})
+    v.catches.update_all(occurred_at:3.days.ago)
+    p.fish_movements.where(kind:"catch").update_all(occurred_at:3.days.ago)
+    day = SoraeManager::Presenter.new(p).today - 3
+    success(p,"release_unpaid",{visit_id:v.id,confirm_unpaid:true})
+    path = "#{base}/ponds/#{p.pond_id}/catch-log.json"
+    get path, params: {day:day.iso8601}
+    expect(response.status).to eq(200)
+    expect(response.parsed_body).to include("fish_count"=>3,"grams"=>2000,"seats"=>1,"unweighed"=>2)
+    get path, params: {day:day.iso8601,seat:1,weighed:"yes",species:"Cá chép"}
+    expect(response.parsed_body["rows"]).to contain_exactly(a_hash_including("species"=>"Cá chép","guest"=>"Anh A","grams"=>2000))
+    get path, params: {day:day.iso8601,seat:2}
+    expect(response.parsed_body["rows"]).to be_empty
+    success(p,"save_member",{username:viewer.username,permissions:["record_catch"]})
+    sign_in(viewer)
+    get path
+    expect(response.status).not_to eq(200)
   end
 
 end

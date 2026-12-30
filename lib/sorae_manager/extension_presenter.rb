@@ -75,22 +75,69 @@ module ::SoraeManager
       end
     end
 
-    def daily_log(day)
+    # Read-only unified journal. Live weighings are canonical; Manager reward
+    # shadow catches linked to them must never be counted a second time.
+    def daily_log(day, species: nil, seat: nil, weighed: nil, page: 1)
       range = Presenter.new(@p).range(day)
-      scope = Catch.where(visit_id:@p.visits.where.not(status:"cancelled").select(:id),voided_at:nil)
-        .joins("LEFT JOIN sorae_manager_fish_movements sm047_move ON sm047_move.catch_id=sorae_manager_catches.id AND sm047_move.kind='catch'")
-        .where("COALESCE(sm047_move.occurred_at,sorae_manager_catches.occurred_at,sorae_manager_catches.created_at) >= ? AND COALESCE(sm047_move.occurred_at,sorae_manager_catches.occurred_at,sorae_manager_catches.created_at) < ?",range.begin,range.end)
-      rows = scope.order(Arel.sql("COALESCE(sm047_move.occurred_at,sorae_manager_catches.occurred_at,sorae_manager_catches.created_at) DESC, sorae_manager_catches.id DESC")).limit(100).includes(:visit).to_a
-      movements = @p.fish_movements.where(kind:"catch",catch_id:rows.map(&:id)).index_by(&:catch_id)
-      linked = TournamentVisit.where(visit_id:rows.map(&:visit_id)).pluck(:visit_id).to_set
-      photos = Hash.new { |h,k| h[k]=[] }
-      @p.events.where(operation:%w[record_catch managed_catch edit_catch quick_reward]).where("details->>'catch_id' IN (?)",rows.map { |c| c.id.to_s }).where("details ? 'image_ids'").order(:id).each do |e|
-        photos[e.details["catch_id"].to_i].concat(Array(e.details["image_ids"]))
+      db = Catch.connection
+      c = "sorae_manager_catches"
+      at = "COALESCE(sm047_move.occurred_at,#{c}.occurred_at,#{c}.created_at)"
+      live_ready = TournamentBridge.supported? && defined?(::SoraeTournaments::Weighing) &&
+        ::SoraeTournaments::Weighing.column_names.include?("manager_visit_id")
+      scope = Catch.joins(:visit).where(visit_id:@p.visits.where.not(status:"cancelled").select(:id),voided_at:nil)
+        .joins("LEFT JOIN LATERAL (SELECT occurred_at,weight_grams,outcome FROM sorae_manager_fish_movements WHERE catch_id=#{c}.id AND profile_id=#{@p.id.to_i} AND kind='catch' ORDER BY id DESC LIMIT 1) sm047_move ON TRUE")
+        .where("#{at} >= ? AND #{at} < ?",range.begin,range.end)
+      scope = scope.where(live_weighing_id:nil) if live_ready
+      manager = scope.select(Arel.sql("'manager' AS source, #{c}.id AS record_id, #{c}.visit_id, COALESCE(#{c}.reported_seat,sorae_manager_visits.seat) AS seat, COALESCE(NULLIF(#{c}.reported_guest,''),sorae_manager_visits.guest_name) AS guest, #{c}.fish_type_id, #{c}.note, COALESCE(NULLIF(#{c}.species,''),'Chưa ghi loại') AS species, #{c}.quantity, COALESCE(sm047_move.weight_grams,#{c}.grams) AS grams, sm047_move.outcome, #{at} AS event_at, NULL::bigint AS tournament_id, NULL::bigint AS photo_upload_id"))
+      queries = [manager.to_sql]
+      if live_ready
+        w = ::SoraeTournaments::Weighing.table_name
+        time = "COALESCE(#{w}.caught_at,#{w}.weighed_at)"
+        live = ::SoraeTournaments::Weighing.valid_records
+          .where(tournament_id: ::SoraeTournaments::Tournament.where(pond_id:@p.pond_id,deleted_at:nil).select(:id))
+          .joins("LEFT JOIN sorae_manager_visits sm_live_visit ON sm_live_visit.id=#{w}.manager_visit_id AND sm_live_visit.profile_id=#{@p.id.to_i} AND sm_live_visit.status<>'cancelled'")
+          .where("#{time} >= ? AND #{time} < ?",range.begin,range.end)
+          .select(Arel.sql("'live' AS source, #{w}.id AS record_id, sm_live_visit.id AS visit_id, #{w}.seat, sm_live_visit.guest_name AS guest, NULL::bigint AS fish_type_id, #{w}.weigh_note AS note, CASE WHEN #{w}.species IS NULL OR #{w}.species IN ('','Chưa ghi loại cá') THEN 'Chưa ghi loại' ELSE #{w}.species END AS species, 1 AS quantity, #{w}.weight_grams AS grams, NULL::text AS outcome, #{time} AS event_at, #{w}.tournament_id, #{w}.photo_upload_id"))
+        queries << live.to_sql
       end
-      group_counts = Hash.new(0)
-      scope.group("sorae_manager_catches.species").sum("sorae_manager_catches.quantity").each { |name,n| group_counts[name.presence || "Chưa ghi loại"] += n }
-      groups = group_counts.map { |name,n| {name:name,quantity:n} }
-      {total:scope.count, groups:groups, rows:rows.map { |c| m=movements[c.id]; {id:c.id,visit_id:c.visit_id,seat:c.reported_seat || c.visit.seat,guest:c.visit.guest_name,fish_type_id:c.fish_type_id,note:c.note,editable:!linked.include?(c.visit_id),image_ids:photos[c.id].uniq.last(6),species:c.species,quantity:c.quantity,grams:m&.weight_grams || c.grams,outcome:m&.outcome,at:m&.occurred_at || c.occurred_at || c.created_at} }}
+      base = "(#{queries.join(' UNION ALL ')}) AS journal"
+      conditions = []
+      conditions << "seat=#{seat.to_i}" if seat
+      conditions << "grams IS NOT NULL" if weighed == "yes"
+      conditions << "grams IS NULL" if weighed == "no"
+      filtered = conditions.empty? ? base : "(SELECT * FROM #{base} WHERE #{conditions.join(' AND ')}) AS journal"
+      groups = db.select_all("SELECT species AS name,SUM(quantity) AS quantity FROM #{filtered} GROUP BY species ORDER BY species").to_a.map { |r| r.merge("quantity"=>r["quantity"].to_i) }
+      filtered = "(SELECT * FROM #{filtered} WHERE species=#{db.quote(species)}) AS journal" if species
+      summary = db.select_one("SELECT COUNT(*) AS total, COALESCE(SUM(quantity),0) AS fish_count, COALESCE(SUM(grams),0) AS grams, COUNT(DISTINCT seat) AS seats, COALESCE(SUM(CASE WHEN grams IS NULL THEN quantity ELSE 0 END),0) AS unweighed FROM #{filtered}")
+      total = summary["total"].to_i
+      page = page.to_i.clamp(1,[1,(total+49)/50].max)
+      rows = db.select_all("SELECT * FROM #{filtered} ORDER BY event_at DESC,source,record_id DESC LIMIT 50 OFFSET #{(page-1)*50}").to_a
+      manager_ids = rows.select { |r| r["source"]=="manager" }.map { |r| r["record_id"] }
+      live_ids = rows.select { |r| r["source"]=="live" }.map { |r| r["record_id"] }
+      shadows = Catch.where(visit_id:@p.visits.select(:id),live_weighing_id:live_ids,voided_at:nil).pluck(:live_weighing_id,:id).to_h
+      linked = TournamentVisit.where(visit_id:rows.map { |r| r["visit_id"] }.compact).pluck(:visit_id).to_set
+      photos = Hash.new { |h,k| h[k]=[] }
+      ids = (manager_ids+shadows.values).map(&:to_s)
+      @p.events.where(operation:%w[record_catch managed_catch edit_catch quick_reward]).where("details->>'catch_id' IN (?)",ids).where("details ? 'image_ids'").order(:id).each do |e|
+        photos[e.details["catch_id"].to_i].concat(Array(e.details["image_ids"]))
+      end if ids.any?
+      uploads = ::Upload.where(id:rows.map { |r| r["photo_upload_id"] }.compact).index_by(&:id)
+      slugs = live_ready ? ::SoraeTournaments::Tournament.where(pond_id:@p.pond_id,id:rows.map { |r| r["tournament_id"] }.compact).pluck(:id,:public_slug).to_h : {}
+      # SQL timestamps are UTC in Discourse; serialize explicitly rather than
+      # relying on the driver's timestamp-without-timezone representation.
+      result = rows.map do |r|
+        live = r["source"]=="live"
+        id = r["record_id"].to_i
+        upload = uploads[r["photo_upload_id"]]
+        time = r["event_at"]
+        { id:live ? "live:#{id}" : id, source:r["source"], visit_id:r["visit_id"], seat:r["seat"], guest:r["guest"],
+          fish_type_id:r["fish_type_id"], note:r["note"], editable:!live && !linked.include?(r["visit_id"]),
+          image_ids:photos[live ? shadows[id] : id].uniq.last(6), photo_url:(Discourse.store.cdn_url(upload.url) if upload && !upload.secure?),
+          species:r["species"], quantity:r["quantity"], grams:r["grams"], outcome:r["outcome"],
+          at:time.respond_to?(:utc) ? time.utc.iso8601 : Time.find_zone!("UTC").parse(time.to_s).utc.iso8601,
+          tournament_id:r["tournament_id"], tournament_slug:slugs[r["tournament_id"]] }
+      end
+      summary.symbolize_keys.transform_values(&:to_i).merge(day:day.iso8601, page:page, groups:groups, rows:result)
     end
 
     def data(actor)
@@ -111,7 +158,7 @@ module ::SoraeManager
       rules = @p.reward_rules.order(priority: :desc,id: :desc).map do |r|
         r.attributes.merge("ring_lake"=>ring_lake.fetch(r.id,0),"ring_store"=>ring_store.fetch(r.id,0),"ring_awarded"=>ring_awarded.fetch(r.id,0))
       end
-      { release: "0.4.16", owner: owner, permissions: owner ? [] : ModulePolicy.permissions(@p,actor), enabled: enabled,
+      { release: "0.4.17", owner: owner, permissions: owner ? [] : ModulePolicy.permissions(@p,actor), enabled: enabled,
         nav: ModulePolicy.order(@p,"nav",ModulePolicy::NAV),quick: ModulePolicy.order(@p,"quick",ModulePolicy::QUICK),
         hidden_nav: ModulePolicy.hidden_nav(@p), overview_mode: ModulePolicy.overview_mode(@p),
         hidden_quick: ModulePolicy.hidden_quick(@p),
@@ -130,6 +177,7 @@ module ::SoraeManager
         dashboard_hidden:Array(@p.module_settings["dashboard_hidden"]),
         dashboard_finance: FinanceReport.new(@p,period:Presenter.new(@p).range(today)).totals,
         today_visits:@p.visits.where.not(status:"cancelled").where(started_at:Presenter.new(@p).range(today)).count,
+        service_usage: Line.where(visit_id:@p.visits.where.not(status:"cancelled").select(:id),kind:"service",voided_at:nil).where("created_at >= ?",30.days.ago).where.not(source_id:nil).group(:source_id).sum(:quantity),
         daily_log:daily_log(today),today: period_summary(today,today) }
     end
 
@@ -145,7 +193,7 @@ module ::SoraeManager
         now: Time.current.iso8601, staff_limited: true,
         visits: visits.map { |v| cash ? Presenter.new(@p).visit_row(v).slice(:id,:seat,:started_at,:ends_at,:balance,:subtotal,:paid_amount,:award_credit,:deposit_credit,:fish_credit,:debt_waiver,:discount,:status,:fish_count) : v.slice(:id,:seat,:started_at,:ends_at) },
         operational_staff: operational, cash_staff: cash,
-        bookings: [], extension: { release: "0.4.16", owner: false,permissions: perms,enabled: ModulePolicy.settings(@p),
+        bookings: [], extension: { release: "0.4.17", owner: false,permissions: perms,enabled: ModulePolicy.settings(@p),
           hidden_nav: ModulePolicy.hidden_nav(@p), overview_mode: ModulePolicy.overview_mode(@p),
         hidden_quick: ModulePolicy.hidden_quick(@p), quick:ModulePolicy.order(@p,"quick",ModulePolicy::QUICK),
           types: @p.fish_types.where(catalog_active:true).order(:name).map { |f| f.slice(:id,:name,:tracking_unit,:inventory_ready,:catalog_active,:catalog_group) } } }
