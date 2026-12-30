@@ -38,7 +38,7 @@ operationNames.edit_catch="Đính chính báo cá";
 operationNames.grant_visit_reward="Tặng Rung / Quà";
 Object.assign(operationNames,{save_modules:"Bật / tắt chức năng",order_modules:"Sắp xếp",save_layout:"Hiển thị & sắp xếp",save_overview_mode:"Chế độ tổng quan",save_member:"Chia sẻ quản lý",remove_member:"Thu hồi quyền",inventory_type:"Thiết lập tồn theo loại cá",inventory_reconcile:"Đối soát tồn",inventory_stock:"Bồi cá / điều chuyển / hao hụt",managed_catch:"Báo cá theo loại",resolve_fish:"Xử lý cá chờ",void_managed_catch:"Hủy báo cá",save_reward_rule:"Thiết lập bảng thưởng",claim_reward:"Ghi nhận lật vợt / khuyên",settle_reward:"Trao thưởng / cấn trừ",void_reward:"Hủy thưởng chưa trao"});
 Object.assign(operationNames,{quick_reward:"Ghi lật vợt / khuyên",save_dashboard:"Thiết lập tổng quan",delete_customer:"Xóa / lưu trữ khách"});
-const moduleLabels={services:"Dịch vụ",customers:"Khách quen",reports:"Thu chi",finance:"Đối soát",live:"Giải đấu",fish:"Thu mua / bán / phiếu cá",business:"Thống kê",booking:"Đặt ô trước",bulk:"Trả ô hàng loạt",close:"Chốt sổ",catch:"Báo / cân cá",extend:"Nối ca",move:"Đổi ô",edit_session:"Sửa giờ",reward:"Rung / quà đột xuất",debt:"Điều chỉnh công nợ",inventory:"Tồn cá & bồi cá",flip:"Lật vợt",ring:"Khuyên",overview:"Tổng quan cá dưới sơ đồ"};
+const moduleLabels={services:"Dịch vụ",customers:"Khách quen",reports:"Thu chi",finance:"Đối soát",live:"Giải đấu",fish:"Thu mua / bán / phiếu cá",business:"Thống kê",booking:"Đặt ô trước",bulk:"Trả ô hàng loạt",close:"Chốt sổ",catch:"Báo / cân cá",extend:"Nối ca",move:"Đổi ô",edit_session:"Sửa giờ",reward:"Rung / quà đột xuất",debt:"Điều chỉnh công nợ",inventory:"Tồn cá & bồi cá",flip:"Lật vợt",ring:"Khuyên",overview:"Hiện diễn biến cá khi tắt báo cá"};
 const quickLabels={report:"🐟 Báo cá",weigh:"⚖ Cân cá",service:"🛒 Dịch vụ",extend:"◷ Nối ca",move:"⇄ Đổi ô",edit:"✎ Sửa giờ",pay:"▣ Thanh toán",release:"↪ Trả ô",buy:"Thu mua cá",sell:"Bán lẻ cá",history:"☷ Lịch sử",reward:"🎁 Tặng Rung / Quà",flip:"Lật vợt",ring:"Khuyên"};
 const quickIcons={report:"🐟",weigh:"⚖",service:"🛒",extend:"◷",move:"⇄",edit:"✎",pay:"▣",release:"↪",buy:"↓",sell:"↑",history:"☷",reward:"🎁",flip:"↻",ring:"◇"};
 const navCore=["seats","settings"],quickCore=["pay","release","history"];
@@ -245,7 +245,7 @@ export default class SoraeManager extends Component {
   }
   get rewardSourceCatches(){return this.visit?.tournament_active?(this.visit.live_catches||[]):(this.visit?.catches||[]).filter(c=>!c.voided_at);}
   get rewardCatchChoices(){return [choice("",this.visit?.tournament_active?"— Chọn cá đã báo trong giải —":"Cá mới lên (chưa báo)"),...this.rewardSourceCatches.map(c=>choice(c.id,(c.species||"Chưa ghi loại")+" · "+c.quantity+" con"+(c.grams!=null?" · "+(c.grams/1000).toLocaleString("vi-VN")+" kg":"")+(c.occurred_at?" · "+clock(c.occurred_at):"")+" · #"+c.id))];}
-  get quickRewardRule(){return (["0.4.8","0.4.9","0.4.9.1","0.4.10","0.4.11","0.4.12","0.4.13","0.4.14","0.4.15"].includes(this.extension.release)?this.matchingRewardRules:(this.extension.rules||[])).find(r=>String(r.id)===String(this.draft.reward_rule_id));}
+  get quickRewardRule(){return (["0.4.8","0.4.9","0.4.9.1","0.4.10","0.4.11","0.4.12","0.4.13","0.4.14","0.4.15","0.4.16"].includes(this.extension.release)?this.matchingRewardRules:(this.extension.rules||[])).find(r=>String(r.id)===String(this.draft.reward_rule_id));}
   get quickRewardAmount(){const rule=this.quickRewardRule;if(!rule)return 0;if(this.draft.override_price!=="")return Number(this.draft.override_price)||0;
     const c=this.rewardSourceCatches.find(x=>String(x.id)===String(this.draft.catch_id));const q=this.draft.kind==="ring"?Number(this.draft.reward_quantity||1):c?.quantity||Number(this.draft.quantity||1);
     return rule.schedule?.price_unit==="kg"?Math.round(rule.amount*(Number(String(this.draft.grams||"").replace(",","."))||((c?.grams||0)/1000))):rule.amount*q;}
@@ -768,7 +768,7 @@ export default class SoraeManager extends Component {
 
   get extension(){return this.data?.extension||{};}
   get isOwner(){return this.extension.owner!==false;}
-  get settingsReady(){return this.extension.owner===true&&["0.4.6","0.4.7","0.4.8","0.4.9","0.4.9.1","0.4.10","0.4.11","0.4.12","0.4.13","0.4.14","0.4.15"].includes(this.extension.release)&&!!this.extension.enabled&&Array.isArray(this.extension.members)&&Array.isArray(this.extension.nav)&&Array.isArray(this.extension.quick);}
+  get settingsReady(){return this.extension.owner===true&&["0.4.6","0.4.7","0.4.8","0.4.9","0.4.9.1","0.4.10","0.4.11","0.4.12","0.4.13","0.4.14","0.4.15","0.4.16"].includes(this.extension.release)&&!!this.extension.enabled&&Array.isArray(this.extension.members)&&Array.isArray(this.extension.nav)&&Array.isArray(this.extension.quick);}
   get settingsLocked(){return this.locked||this.archived||!this.settingsReady;}
   get members(){return (this.extension.members||[]).map(r=>({...r,levelLabel:this.extension.levels?.[r.level]?.label||"Tùy chỉnh",permissionLabel:(r.permissions||[]).map(k=>k==="full_read"?"Xem toàn bộ":k==="operational_read"?"Xem ô đang hoạt động và bảng giá":operationNames[k]||k).join(" · ")||"Chưa cấp thao tác"}));}
   get memberLimit(){return this.members.length>=10;}
@@ -777,7 +777,10 @@ export default class SoraeManager extends Component {
   moduleOn(key){return this.extension.enabled?.[key]??!["inventory","flip","ring","overview"].includes(key);}
   get showInventory(){return this.tab==="inventory";}
   get inventoryEnabled(){return this.moduleOn("inventory");}
-  get showOverview(){return this.moduleOn("overview")&&this.inventoryEnabled;}
+  // Daily catch history is a normal seat operation, not an inventory feature.
+  // Preserve the optional overview switch for ponds with reporting disabled;
+  // recorded history must remain readable even when reporting is turned off.
+  get showOverview(){return !this.limitedStaff&&!!this.extension.daily_log&&(this.moduleOn("catch")||this.moduleOn("overview")||Number(this.extension.daily_log.total)>0);}
   get showBookingAdd(){return this.moduleOn("booking");}
   get showBulkAdd(){return this.moduleOn("bulk");}
   get showCloseAdd(){return this.moduleOn("close");}
@@ -817,7 +820,7 @@ export default class SoraeManager extends Component {
   @action endLayoutDrag(){this.dragLayout=null;}
   @action dropLayout(r,e){e.preventDefault();const from=this.dragLayout;this.dragLayout=null;if(!from||this.settingsLocked||from.group!==r.group||from.id===r.id)return;const order=this.layoutRows.map(x=>x.id),i=order.indexOf(from.id),j=order.indexOf(r.id);if(i<0||j<0)return;order.splice(i,1);order.splice(j,0,from.id);this.extensionCommand("order_modules",{group:r.group,order});}
   canUseQuick(id){if(this.isOwner)return true;const p=this.extension.permissions||[];if(["report","weigh"].includes(id))return p.includes("record_catch")||p.includes("managed_catch");if(["buy","sell"].includes(id))return p.includes("fish_document");if(id==="history")return p.includes("full_read");if(["flip","ring"].includes(id))return p.includes("full_read")&&p.includes("managed_catch")&&p.includes("claim_reward");return p.includes(quickOp[id]);}
-  get customQuick(){return ["0.4.6","0.4.7","0.4.8","0.4.9","0.4.9.1","0.4.10","0.4.11","0.4.12","0.4.13","0.4.14","0.4.15"].includes(this.extension.release)||(!this.embedded&&(this.extension.owner===false||Object.keys(quickModule).some(k=>!["flip","ring"].includes(k)&&!this.moduleOn(quickModule[k]))||this.showFlip||this.showRing||this.quickOrder.map(r=>r.id).join()!==Object.keys(quickLabels).join()));}
+  get customQuick(){return ["0.4.6","0.4.7","0.4.8","0.4.9","0.4.9.1","0.4.10","0.4.11","0.4.12","0.4.13","0.4.14","0.4.15","0.4.16"].includes(this.extension.release)||(!this.embedded&&(this.extension.owner===false||Object.keys(quickModule).some(k=>!["flip","ring"].includes(k)&&!this.moduleOn(quickModule[k]))||this.showFlip||this.showRing||this.quickOrder.map(r=>r.id).join()!==Object.keys(quickLabels).join()));}
   get quickActions(){return this.quickPreview.filter(r=>!["buy","sell",...(this.embedded?[]:["weigh"])].includes(r.id)&&this.canUseQuick(r.id)&&(!this.embedded||this.currentProgramVisit||!["flip","ring","reward"].includes(r.id))).map(r=>({...r,label:this.visit?.tournament_active&&r.id==="reward"?"Rung / quà ngoài giải":r.label,tone:"sm-btn-"+quickTone[r.id],disabled:this.locked||this.archived||(!this.isOwner&&this.visit?.tournament_active&&["flip","ring"].includes(r.id))||(!this.isOwner&&quickOp[r.id]&&!this.extension.permissions?.includes(quickOp[r.id]))||(r.id==="service"&&!this.orderReady)||(r.id==="extend"&&!this.receiveReady)||(r.id==="move"&&(!this.canMoveVisit||!this.moveChoices.length))||(r.id==="pay"&&!this.hasBalance)||(["report","weigh"].includes(r.id)&&!this.currentProgramVisit)}));}
   @action runQuick(id){if(id==="report"||id==="weigh")return this.openCatch();if(id==="history")return this.toggleHistory();if(id==="buy"||id==="sell")return this.openFish(id,true);if(id==="flip"||id==="ring"){if(this.visit?.tournament_active&&(!this.isOwner||!this.currentProgramVisit)){this.error="Chỉ chủ hồ ghi thưởng cá đã báo của giải hiện tại.";return;}return this.openForm("quick_reward",{kind:id});}this.openForm(quickOp[id]);}
   @action async extensionCommand(op,payload){if(this.settingsLocked)return;if(this.form&&!window.confirm("Bỏ nội dung đang nhập?"))return;this.reset();this.pending=makeRequest(op,payload,this.profile.revision,newKey());await this.sendPending();}
@@ -1819,7 +1822,7 @@ export default class SoraeManager extends Component {
             </section>
           {{else if this.showSettings}}
             <section class="sm-panel sm-settings-v045">
-              <div class="sm-title"><h2>Thiết lập hồ</h2><small>v0.4.15 Beta</small></div>
+              <div class="sm-title"><h2>Thiết lập hồ</h2><small>v0.4.16 Beta</small></div>
               {{#if this.settingsReady}}<div class="sm-toolbar">{{#each this.settingsSections key="id" as |t|}}<button type="button" aria-pressed={{t.active}} class="btn {{if t.active "sm-btn-teal" "sm-btn-gray"}}" {{on "click" (fn this.switchSetting t.id)}}>{{t.label}}</button>{{/each}}</div>{{/if}}
               {{#if this.settingsReady}}
               {{#if this.settingFeatures}}
