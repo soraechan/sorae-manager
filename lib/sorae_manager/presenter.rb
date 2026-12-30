@@ -27,6 +27,37 @@ module ::SoraeManager
       day.in_time_zone(zone)...(day + 1).in_time_zone(zone)
     end
 
+    def program_gift_rows(v, link)
+      return [] unless link && defined?(::SoraeTournaments::GiftGrant) && ::SoraeTournaments::GiftGrant.column_names.include?("session_key")
+      @gift_ledgers ||= {}
+      ledger = @gift_ledgers[link.tournament_id] ||= begin
+        fish = ::SoraeTournaments::Weighing.where(tournament_id: link.tournament_id).pluck(:id, :manager_visit_id).to_h
+        result = Hash.new { |h, k| h[k] = [] }
+        ::SoraeTournaments::GiftProgram.where(tournament_id: link.tournament_id).includes(:grants).each do |program|
+          groups = Hash.new { |h, k| h[k] = { title: k[1], reward: k[2], total: 0, pending: 0, delivered: 0 } }
+          program.grants.reject(&:revoked_at).each do |g|
+            ids = g.fish_ids.map { |id| fish[id] }.uniq
+            visit_id = if g.session_key.to_s.start_with?("visit:")
+              g.session_key.delete_prefix("visit:").to_i
+            elsif ids.length == 1
+              ids.first
+            end
+            next unless visit_id
+            row = groups[[visit_id, g.title_label, g.reward_label]]
+            row[:total] += 1
+            if g.delivered_at
+              row[:delivered] += 1
+            else
+              row[:pending] += 1
+            end
+          end
+          groups.each { |k, row| result[k.first] << row }
+        end
+        result
+      end
+      ledger[v.id]
+    end
+
     def visit_row(v, line_rows: true)
       lines = v.lines.to_a
       catches = v.catches.to_a.reject { |r| r.live_weighing_id.present? }
@@ -42,7 +73,7 @@ module ::SoraeManager
       live_fish = live_scope ? live_scope.count : 0
       live_catches = line_rows && link && link.released_at.nil? && live_scope ? live_scope.order(id: :desc).pluck(:id, :species, :weight_grams, :caught_at, :weighed_at).map { |id,species,grams,caught,weighed| { id: "live:#{id}", species: species, grams: grams, quantity: 1, occurred_at: caught || weighed } } : []
       { 
-        tournament_id: link&.tournament_id, tournament_active: link.present? && link.released_at.nil?,
+        program_gifts: program_gift_rows(v, link), tournament_id: link&.tournament_id, tournament_active: link.present? && link.released_at.nil?,
         balance: v.status == "cancelled" ? 0 : fee + event_fee + service + fish_sale - v.discount - v.paid_amount - v.award_credit - v.deposit_credit - v.fish_credit - v.debt_waiver,
         id: v.id, seat: v.seat, initial_seat: v.initial_seat, customer_id: v.customer_id,
         guest_name: v.guest_name, guest_phone: v.guest_phone || v.customer&.phone, started_at: v.started_at.iso8601, ends_at: v.ends_at.iso8601,
@@ -108,7 +139,7 @@ module ::SoraeManager
         .offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).includes(:lines, :customer).map do |v|
           active = v.lines.reject(&:voided_at)
           subtotal = active.sum { |l| l.unit_price * l.quantity }
-          v.slice(:id, :seat, :status, :started_at, :closed_at, :paid_amount, :discount, :award_credit, :deposit_credit, :fish_credit, :debt_waiver).merge(
+          v.slice(:id, :seat, :status, :started_at, :ends_at, :closed_at, :paid_amount, :discount, :award_credit, :deposit_credit, :fish_credit, :debt_waiver).merge(
             guest_name: v.guest_name.presence || v.customer&.name, subtotal: subtotal,
             balance: subtotal - v.discount - v.paid_amount - v.award_credit - v.deposit_credit - v.fish_credit - v.debt_waiver)
         end

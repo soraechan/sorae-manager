@@ -892,3 +892,23 @@
   .sm420-log-actions { grid-column:2; justify-content:flex-start; }
   .sm420-log-actions:empty { display:none; }
 }
+
+/* 0.4.21: real event cards, independent visit/payment states and shared gift console. */
+.sm-shell {
+  .sm-live-active { border:1px solid var(--primary-low); border-radius:10px; padding:.65rem; display:grid; gap:.5rem; margin:.5rem 0; }
+  .sm-active-event { display:flex; align-items:center; flex-wrap:wrap; gap:.5rem; padding:.5rem; background:var(--primary-very-low); border-radius:8px; }
+  .sm-active-event > div { flex:1 1 12rem; min-width:0; overflow-wrap:break-word; }
+  .sm-active-event small { display:block; margin-top:.3rem; }
+  .sm-status-chip { display:inline-block; font-size:.78rem; padding:.2rem .45rem; border-radius:5px; border:1px solid currentColor; margin:.15rem; white-space:normal; }
+  .sm-status-chip[data-status="running"],.sm-status-chip[data-status="paid"],.sm-bill-filter-v0421[data-tone="green"] { color:#fff;background:#176946; }
+  .sm-status-chip[data-status="settling"],.sm-status-chip[data-status="due"],.sm-bill-filter-v0421[data-tone="amber"] { color:#fff;background:#875c13; }
+  .sm-status-chip[data-status="overdue"],.sm-status-chip[data-status="debt"],.sm-bill-filter-v0421[data-tone="red"] { color:#fff;background:#a33d42; }
+  .sm-status-chip[data-status="closed"],.sm-bill-filter-v0421[data-tone="blue"] { color:#fff;background:#245f9b; }
+  .sm-bill-filter-v0421 { white-space:normal; min-height:40px; }
+  .sm-bill-filter-v0421[aria-pressed="true"] { outline:2px solid var(--tertiary); outline-offset:2px; font-weight:700; }
+  .sm-bill-statuses { display:flex; flex-wrap:wrap; }
+  .sm-bill-identity { min-width:0; overflow-wrap:break-word; }
+}
+.sm-gift-console-overlay { position:fixed; inset:0; z-index:10100; display:flex; align-items:center; justify-content:center; padding:12px; background:rgba(0,0,0,.65); box-sizing:border-box; }
+.sm-gift-console-dialog { width:min(900px,100%); max-height:90dvh; overflow:auto; box-sizing:border-box; background:var(--secondary); color:var(--primary); border:1px solid var(--primary-low); border-radius:12px; padding:12px; }
+@media(max-width:600px) { .sm-gift-console-overlay { align-items:flex-end; padding:0; } .sm-gift-console-dialog { max-height:92dvh; padding:10px; padding-bottom:max(12px,env(safe-area-inset-bottom)); border-radius:12px 12px 0 0; } }

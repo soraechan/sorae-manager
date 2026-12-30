@@ -222,7 +222,7 @@ export default class SoraeManager extends Component {
   get fishLogDisplayMore(){return !this.fishLogAll&&((this.fishLogSource.rows||[]).length>5||this.fishLogMore);}
   resetFishLog(){this.fishLogSeq++;this.fishLogOpen=false;this.fishLogAll=false;this.fishLogSpecies="";this.fishLogDay="";this.fishLogSeat="";this.fishLogWeighed="";this.fishLogData=null;this.fishLogLoading=false;this.fishLogError="";}
   async loadCatchLog(page=1,refresh=false){
-    if(this.limitedStaff||!this.pondId||!["0.4.17","0.4.19","0.4.20"].includes(this.extension.release))return;
+    if(this.limitedStaff||!this.pondId||!["0.4.17","0.4.19","0.4.20","0.4.21"].includes(this.extension.release))return;
     const seq=++this.fishLogSeq,pond=this.pondId;
     if(!refresh){this.fishLogData=null;this.fishLogLoading=true;this.fishLogError="";}
     try{const d=await ajax(this.path+"/catch-log.json",{data:{day:this.fishLogDate,seat:this.fishLogSeat,species:this.fishLogSpecies,weighed:this.fishLogWeighed,page}});
@@ -279,7 +279,7 @@ export default class SoraeManager extends Component {
   }
   get rewardSourceCatches(){return this.visit?.tournament_active?(this.visit.live_catches||[]):(this.visit?.catches||[]).filter(c=>!c.voided_at);}
   get rewardCatchChoices(){return [choice("",this.visit?.tournament_active?"— Chọn cá đã báo trong giải —":"Cá mới lên (chưa báo)"),...this.rewardSourceCatches.map(c=>choice(c.id,(c.species||"Chưa ghi loại")+" · "+c.quantity+" con"+(c.grams!=null?" · "+(c.grams/1000).toLocaleString("vi-VN")+" kg":"")+(c.occurred_at?" · "+clock(c.occurred_at):"")+" · #"+c.id))];}
-  get quickRewardRule(){return (["0.4.8","0.4.9","0.4.9.1","0.4.10","0.4.11","0.4.12","0.4.13","0.4.14","0.4.15","0.4.16","0.4.17","0.4.19","0.4.20"].includes(this.extension.release)?this.matchingRewardRules:(this.extension.rules||[])).find(r=>String(r.id)===String(this.draft.reward_rule_id));}
+  get quickRewardRule(){return (["0.4.8","0.4.9","0.4.9.1","0.4.10","0.4.11","0.4.12","0.4.13","0.4.14","0.4.15","0.4.16","0.4.17","0.4.19","0.4.20","0.4.21"].includes(this.extension.release)?this.matchingRewardRules:(this.extension.rules||[])).find(r=>String(r.id)===String(this.draft.reward_rule_id));}
   get quickRewardAmount(){const rule=this.quickRewardRule;if(!rule)return 0;if(this.draft.override_price!=="")return Number(this.draft.override_price)||0;
     const c=this.rewardSourceCatches.find(x=>String(x.id)===String(this.draft.catch_id));const q=this.draft.kind==="ring"?Number(this.draft.reward_quantity||1):c?.quantity||Number(this.draft.quantity||1);
     return rule.schedule?.price_unit==="kg"?Math.round(rule.amount*(Number(String(this.draft.grams||"").replace(",","."))||((c?.grams||0)/1000))):rule.amount*q;}
@@ -358,6 +358,14 @@ export default class SoraeManager extends Component {
   @tracked pondId="";
   @tracked tab="seats";
   @tracked selected=1;
+  @tracked giftConsoleEvent=null;
+  @tracked giftConsoleVisit=null;
+  get giftConsoleComponent(){return this.isOwner&&!this.archived?globalThis[Symbol.for("vn.sorae.component.sorae-gifts-shared")]:null;}
+  get visitGiftRows(){return this.visit?.program_gifts||[];}
+  get visitGiftPending(){return this.visitGiftRows.reduce((n,g)=>n+g.pending,0);}
+  get showGiftCheckout(){return ["checkout","release","release_unpaid"].includes(this.form?.op)&&this.visitGiftPending>0;}
+  @action openGiftConsole(eventId,visitId){if(!this.giftConsoleComponent||this.locked||!eventId)return;this.giftConsoleEvent=eventId;this.giftConsoleVisit=visitId||null;}
+  @action async closeGiftConsole(){this.giftConsoleEvent=null;this.giftConsoleVisit=null;try{const result=await ajax(this.path+".json");if(!this.isDestroying)this.update(result);}catch(e){this.setError(e);}}
   @tracked form=null;
   // New identity only when the user opens a form, never while typing.
   formSequence=0;
@@ -648,9 +656,10 @@ export default class SoraeManager extends Component {
     const events=this.data?.protected_seat_events?.[v.seat];
     if(events?.length)return v.tournament_active&&events.every(id=>String(id)===String(v.tournament_id));
     return v.tournament_active||!(this.data?.protected_seats||[]).includes(v.seat);
-  }).map(v=>({...v,checked:this.bulkIds.includes(v.id),expired:Date.parse(v.ends_at)<=this.now,balanceLabel:money(v.balance),time:stamp(v.ends_at)}));}
+  }).map(v=>({...v,giftPending:(v.program_gifts||[]).reduce((n,g)=>n+g.pending,0),checked:this.bulkIds.includes(v.id),expired:Date.parse(v.ends_at)<=this.now,balanceLabel:money(v.balance),time:stamp(v.ends_at)}));}
   get bulkSeatRows(){const candidates=new Map(this.bulkCandidates.map(v=>[v.seat,v]));return this.seats.map(s=>{const v=candidates.get(s.number);return {...s,visitId:v?.id,checked:!!v?.checked,blocked:!v,css:"sm-seat sm-"+s.state+(v?.checked?" sm-bulk-selected":"")};});}
   get bulkSelected(){return this.bulkCandidates.filter(v=>v.checked);}
+  get bulkGiftPending(){return this.bulkSelected.reduce((n,v)=>n+v.giftPending,0);}
   get bulkDebt(){return money(this.bulkSelected.reduce((sum,v)=>sum+v.balance,0));}
   get bulkUnpaidCount(){return this.bulkSelected.filter(v=>v.balance>0).length;}
   get bulkPaidCount(){return this.bulkSelected.length-this.bulkUnpaidCount;}
@@ -658,10 +667,10 @@ export default class SoraeManager extends Component {
   @action bulkToggle(id){if(this.locked||!this.bulkCandidates.some(v=>v.id===id))return;this.bulkIds=this.bulkIds.includes(id)?this.bulkIds.filter(x=>x!==id):[...this.bulkIds,id];this.draft={...this.draft,confirm_release:false,confirm_unpaid:false};}
   @action bulkCheck(id,e){if(e.target.checked!==this.bulkIds.includes(id))this.bulkToggle(id);}
   @action bulkSelect(mode){if(this.locked)return;this.bulkIds=this.bulkCandidates.filter(v=>mode==="clear"?false:mode==="all"?true:mode==="expired"?v.expired:v.expired&&!v.balance).map(v=>v.id);this.draft={...this.draft,confirm_release:false,confirm_unpaid:false};}
-  get billFilters(){return [["all","Tất cả"],["active","Đang câu"],["due","Chưa thu"],["debt","Công nợ"],["paid","Đã thu đủ"]].map(([key,label])=>({key,label:this.billBoard?.counts?label+" ("+(this.billBoard.counts[key]||0)+")":label,selected:this.billFilter===key}));}
+  get billFilters(){return [["all","▦ Tất cả","neutral"],["active","🎣 Đang câu","green"],["due","◷ Chưa thu","amber"],["debt","⚠ Công nợ","red"],["paid","✓ Đã thu đủ","blue"]].map(([key,label,tone])=>({key,tone,label:this.billBoard?.counts?label+" ("+(this.billBoard.counts[key]||0)+")":label,selected:this.billFilter===key}));}
   get billSummary(){const b=this.billBoard;if(!b)return [];return [{label:"Chưa thu đang câu",value:money(b.active_due),tone:"sm-tone-amber"},{label:"Nợ lượt đã trả ô",value:money(b.debt),tone:"sm-tone-red"},{label:"Tổng phải thu lượt câu",value:money(b.active_due+b.debt),tone:"sm-tone-blue"}];}
   get manualDebtLabel(){return this.billBoard?.manual_debt?money(this.billBoard.manual_debt):null;}
-  get billRows(){const today=this.billBoard?.today||localDate(new Date(this.now)),yesterday=this.billBoard?.yesterday||localDate(new Date(this.now-86400000));return (this.billBoard?.rows||[]).map(v=>{const day=localTime(v.closed_at||v.started_at).slice(0,10);return {...v,dayGroup0410:day===today?"today":v.status==="open"&&day!==today?"older_open":day===yesterday?"yesterday":"older",checked:this.billIds.includes(v.id),canPay:v.balance>0,actionLabel:v.status==="released"?"Thu nợ":"Thu tiền",stateLabel:v.status==="open"?"Đang câu":v.status==="released"?"Đã trả ô · còn nợ":"Đã tất toán",tone:v.balance===0?"sm-tone-green":v.status==="released"?"sm-tone-red":v.paid_amount>0?"sm-tone-blue":"sm-tone-amber",totalLabel:money(v.subtotal),paidLabel:money(v.paid_amount),creditLabel:money(v.award_credit+v.deposit_credit+v.fish_credit+v.debt_waiver+v.discount),balanceLabel:money(v.balance),time:stamp(v.started_at),detailOpen:this.billDetailId!==null&&String(this.billDetailId)===String(v.id)};});}
+  get billRows(){const today=this.billBoard?.today||localDate(new Date(this.now)),yesterday=this.billBoard?.yesterday||localDate(new Date(this.now-86400000));return (this.billBoard?.rows||[]).map(v=>{const day=localTime(v.closed_at||v.started_at).slice(0,10);return {...v,dayGroup0410:day===today?"today":v.status==="open"&&day!==today?"older_open":day===yesterday?"yesterday":"older",checked:this.billIds.includes(v.id),canPay:v.balance>0,actionLabel:v.status==="released"?"Thu nợ":"Thu tiền",stateLabel:v.status==="open"?(Date.parse(v.ends_at)<this.now?"⏰ Hết ca":Date.parse(v.ends_at)-this.now<=(this.profile?.warning_minutes||30)*60000?"◷ Sắp hết ca":"🎣 Đang câu"):"↪ Đã trả ô",visitTone:v.status==="open"?(Date.parse(v.ends_at)<this.now?"overdue":Date.parse(v.ends_at)-this.now<=(this.profile?.warning_minutes||30)*60000?"due":"running"):"closed",paymentLabel:v.balance===0?"✓ Đã thu đủ":v.status==="released"?"⚠ Công nợ":v.paid_amount>0?"◷ Thu một phần":"◷ Chưa thu",paymentTone:v.balance===0?"paid":v.status==="released"?"debt":"due",closedTime:v.closed_at?stamp(v.closed_at):null,durationText:v.closed_at?Math.max(0,Math.round((Date.parse(v.closed_at)-Date.parse(v.started_at))/60000))+" phút":null,expectedEnd:v.status==="open"&&v.ends_at?stamp(v.ends_at):null,tone:v.balance===0?"sm-tone-green":v.status==="released"?"sm-tone-red":v.paid_amount>0?"sm-tone-blue":"sm-tone-amber",totalLabel:money(v.subtotal),paidLabel:money(v.paid_amount),creditLabel:money(v.award_credit+v.deposit_credit+v.fish_credit+v.debt_waiver+v.discount),balanceLabel:money(v.balance),time:stamp(v.started_at),detailOpen:this.billDetailId!==null&&String(this.billDetailId)===String(v.id)};});}
   get billChosen(){return this.billVisible0410.filter(v=>v.canPay&&v.checked);}
   get billChosenTotal(){return money(this.billChosen.reduce((n,v)=>n+v.balance,0));}
   get billPayBlocked(){return this.locked||this.archived||this.billLoading||!this.billBoard||Number(this.billBoard.revision)!==Number(this.profile?.revision);}
@@ -823,7 +832,7 @@ export default class SoraeManager extends Component {
 
   get extension(){return this.data?.extension||{};}
   get isOwner(){return this.extension.owner!==false;}
-  get settingsReady(){return this.extension.owner===true&&["0.4.6","0.4.7","0.4.8","0.4.9","0.4.9.1","0.4.10","0.4.11","0.4.12","0.4.13","0.4.14","0.4.15","0.4.16","0.4.17","0.4.19","0.4.20"].includes(this.extension.release)&&!!this.extension.enabled&&Array.isArray(this.extension.members)&&Array.isArray(this.extension.nav)&&Array.isArray(this.extension.quick);}
+  get settingsReady(){return this.extension.owner===true&&["0.4.6","0.4.7","0.4.8","0.4.9","0.4.9.1","0.4.10","0.4.11","0.4.12","0.4.13","0.4.14","0.4.15","0.4.16","0.4.17","0.4.19","0.4.20","0.4.21"].includes(this.extension.release)&&!!this.extension.enabled&&Array.isArray(this.extension.members)&&Array.isArray(this.extension.nav)&&Array.isArray(this.extension.quick);}
   get settingsLocked(){return this.locked||this.archived||!this.settingsReady;}
   get members(){return (this.extension.members||[]).map(r=>({...r,levelLabel:this.extension.levels?.[r.level]?.label||"Tùy chỉnh",permissionLabel:(r.permissions||[]).map(k=>k==="full_read"?"Xem toàn bộ":k==="operational_read"?"Xem ô đang hoạt động và bảng giá":operationNames[k]||k).join(" · ")||"Chưa cấp thao tác"}));}
   get memberLimit(){return this.members.length>=10;}
@@ -835,7 +844,7 @@ export default class SoraeManager extends Component {
   // Daily catch history is a normal seat operation, not an inventory feature.
   // Preserve the optional overview switch for ponds with reporting disabled;
   // recorded history must remain readable even when reporting is turned off.
-  get showOverview(){return !this.limitedStaff&&!!this.extension.daily_log&&(["0.4.17","0.4.19","0.4.20"].includes(this.extension.release)||this.moduleOn("catch")||this.moduleOn("overview")||Number(this.extension.daily_log.total)>0);}
+  get showOverview(){return !this.limitedStaff&&!!this.extension.daily_log&&(["0.4.17","0.4.19","0.4.20","0.4.21"].includes(this.extension.release)||this.moduleOn("catch")||this.moduleOn("overview")||Number(this.extension.daily_log.total)>0);}
   get showBookingAdd(){return this.moduleOn("booking");}
   get showBulkAdd(){return this.moduleOn("bulk");}
   get showCloseAdd(){return this.moduleOn("close");}
@@ -875,7 +884,7 @@ export default class SoraeManager extends Component {
   @action endLayoutDrag(){this.dragLayout=null;}
   @action dropLayout(r,e){e.preventDefault();const from=this.dragLayout;this.dragLayout=null;if(!from||this.settingsLocked||from.group!==r.group||from.id===r.id)return;const order=this.layoutRows.map(x=>x.id),i=order.indexOf(from.id),j=order.indexOf(r.id);if(i<0||j<0)return;order.splice(i,1);order.splice(j,0,from.id);this.extensionCommand("order_modules",{group:r.group,order});}
   canUseQuick(id){if(this.isOwner)return true;const p=this.extension.permissions||[];if(["report","weigh"].includes(id))return p.includes("record_catch")||p.includes("managed_catch");if(["buy","sell"].includes(id))return p.includes("fish_document");if(id==="history")return p.includes("full_read");if(["flip","ring"].includes(id))return p.includes("full_read")&&p.includes("managed_catch")&&p.includes("claim_reward");return p.includes(quickOp[id]);}
-  get customQuick(){return ["0.4.6","0.4.7","0.4.8","0.4.9","0.4.9.1","0.4.10","0.4.11","0.4.12","0.4.13","0.4.14","0.4.15","0.4.16","0.4.17","0.4.19","0.4.20"].includes(this.extension.release)||(!this.embedded&&(this.extension.owner===false||Object.keys(quickModule).some(k=>!["flip","ring"].includes(k)&&!this.moduleOn(quickModule[k]))||this.showFlip||this.showRing||this.quickOrder.map(r=>r.id).join()!==Object.keys(quickLabels).join()));}
+  get customQuick(){return ["0.4.6","0.4.7","0.4.8","0.4.9","0.4.9.1","0.4.10","0.4.11","0.4.12","0.4.13","0.4.14","0.4.15","0.4.16","0.4.17","0.4.19","0.4.20","0.4.21"].includes(this.extension.release)||(!this.embedded&&(this.extension.owner===false||Object.keys(quickModule).some(k=>!["flip","ring"].includes(k)&&!this.moduleOn(quickModule[k]))||this.showFlip||this.showRing||this.quickOrder.map(r=>r.id).join()!==Object.keys(quickLabels).join()));}
   get quickActions(){return this.quickPreview.filter(r=>!["buy","sell",...(this.embedded?[]:["weigh"])].includes(r.id)&&this.canUseQuick(r.id)&&(!this.embedded||this.currentProgramVisit||!["flip","ring","reward"].includes(r.id))).map(r=>({...r,label:this.visit?.tournament_active&&r.id==="reward"?"Rung / quà ngoài giải":r.label,tone:"sm-btn-"+quickTone[r.id],disabled:this.locked||this.archived||(!this.isOwner&&this.visit?.tournament_active&&["flip","ring"].includes(r.id))||(!this.isOwner&&quickOp[r.id]&&!this.extension.permissions?.includes(quickOp[r.id]))||(r.id==="service"&&!this.orderReady)||(r.id==="extend"&&!this.receiveReady)||(r.id==="move"&&(!this.canMoveVisit||!this.moveChoices.length))||(r.id==="pay"&&!this.hasBalance)||(["report","weigh"].includes(r.id)&&!this.currentProgramVisit)}));}
   @action runQuick(id){if(id==="report"||id==="weigh")return this.openCatch();if(id==="history")return this.toggleHistory();if(id==="buy"||id==="sell")return this.openFish(id,true);if(id==="flip"||id==="ring"){if(this.visit?.tournament_active&&(!this.isOwner||!this.currentProgramVisit)){this.error="Chỉ chủ hồ ghi thưởng cá đã báo của giải hiện tại.";return;}return this.openForm("quick_reward",{kind:id});}this.openForm(quickOp[id]);}
   @action async extensionCommand(op,payload){if(this.settingsLocked)return;if(this.form&&!window.confirm("Bỏ nội dung đang nhập?"))return;this.reset();this.pending=makeRequest(op,payload,this.profile.revision,newKey());await this.sendPending();}
@@ -1036,7 +1045,7 @@ export default class SoraeManager extends Component {
   get receiveReady(){return this.activePlans.length>0;}
   get bookReady(){return !this.current?.visit&&!this.booking;}
   get moveChoices(){return this.seats.filter(s=>s.state==="free").map(s=>choice(s.number,"Ô "+s.number));}
-  get activeEvents(){return (this.data?.live_events||[]).filter(t=>["running","settling"].includes(t.status));}
+  get activeEvents(){return this.liveEvents.filter(t=>["running","settling"].includes(t.status));}
   @action filterLive(key,e){this[key]=e.target.value;this.livePage=1;}
   @action pageLive(delta){this.livePage=Math.max(1,Math.min(this.livePageCount,this.livePage+delta));}
   get filteredLive(){const rows=this.liveEvents.filter(t=>matches(this.liveQuery,t.title)&&(!this.liveStatus||this.liveStatus===t.status));return [...rows].sort((a,b)=>this.liveSort==="old"?Date.parse(a.starts_at)-Date.parse(b.starts_at):Date.parse(b.starts_at)-Date.parse(a.starts_at));}
@@ -1509,6 +1518,7 @@ export default class SoraeManager extends Component {
           {{#if this.overlayForm}}{{#if this.error}}<div class="sm-error" role="alert">{{this.error}}</div>{{/if}}{{#if this.pending}}<button type="button" class="btn btn-primary sm-full" disabled={{this.busy}} {{on "click" this.retry}}>Gửi lại cùng yêu cầu</button>{{/if}}{{/if}}
           {{#if this.releaseUnpaidForm}}<div class="sm-alert"><strong>Ô {{this.selected}} · {{if this.visit.guest_name this.visit.guest_name "Khách lẻ"}}</strong><p>Giữ công nợ: {{this.balanceLabel}} · Không ghi nhận thu tiền.</p></div>{{/if}}
           {{#if this.showCheckout}}<div class="sm-checkout">Phải thu: <strong>{{this.checkoutTotal}}</strong></div>{{/if}}
+          {{#if this.showGiftCheckout}}<div class="sm-alert"><strong>🎁 Còn {{this.visitGiftPending}} phần quà chờ duyệt / trao.</strong><p>Trả ô không xóa quà chưa trao. Có thể quản lý lại theo lượt câu.</p>{{#if this.giftConsoleComponent}}<button type="button" class="btn sm-btn-purple" {{on "click" (fn this.openGiftConsole this.visit.tournament_id this.visit.id)}}>Kiểm tra quà</button>{{/if}}</div>{{/if}}
           <fieldset disabled={{this.locked}}>
             {{#if this.compactCustomer}}
               <label>Tên khách (tùy chọn)<input value={{this.draft.guest_name}} maxlength="120" {{on "input" (fn this.changeField "guest_name")}} /></label>
@@ -1525,7 +1535,7 @@ export default class SoraeManager extends Component {
                 <div class="sm-legend"><span class="sm-free">Trống</span><span class="sm-occupied">Đang câu</span><span class="sm-ending">Sắp hết</span><span class="sm-late">Hết ca</span><span class="sm-reserved">Đặt trước</span><span class="sm-bulk-key">✓ Đã chọn</span></div>
                 <div class="sm-seats sm-bulk-seats">{{#each this.bulkSeatRows key="number" as |s|}}<button type="button" class={{s.css}} disabled={{s.blocked}} aria-pressed={{s.checked}} title={{s.label}} aria-label={{s.label}} {{on "click" (fn this.bulkToggle s.visitId)}}><strong>{{s.number}}{{if s.checked " ✓"}}</strong>{{#if s.time}}<small>{{s.time}}</small>{{/if}}</button>{{/each}}</div>
                 <div class="sm-report-grid"><div class="sm-tone-blue"><span>Đã chọn</span><strong>{{this.bulkSelected.length}} ô</strong></div><div class="sm-tone-green"><span>Đã thu đủ</span><strong>{{this.bulkPaidCount}}</strong></div><div class="sm-tone-amber"><span>Còn nợ ({{this.bulkUnpaidCount}} ô)</span><strong>{{this.bulkDebt}}</strong></div></div>
-                <div class="sm-bulk-list">{{#each this.bulkSelected key="id" as |v|}}<div class="sm-row"><div><strong>Ô {{v.seat}} · {{if v.guest_name v.guest_name "Khách lẻ"}}</strong><small>Hết {{v.time}}{{#if v.tournament_active}} · 🏆 Đang liên kết giải{{/if}}</small></div><b>{{v.balanceLabel}}</b><button type="button" class="btn btn-small" {{on "click" (fn this.bulkToggle v.id)}}>Bỏ</button></div>{{else}}<p>Chưa chọn ô.</p>{{/each}}</div>
+                {{#if this.bulkGiftPending}}<div class="sm-alert">🎁 Các lượt đã chọn còn {{this.bulkGiftPending}} phần quà chờ. Trả ô vẫn giữ lịch sử và quà chưa trao.</div>{{/if}}<div class="sm-bulk-list">{{#each this.bulkSelected key="id" as |v|}}<div class="sm-row"><div><strong>Ô {{v.seat}} · {{if v.guest_name v.guest_name "Khách lẻ"}}</strong><small>Hết {{v.time}}{{#if v.tournament_active}} · 🏆 Đang liên kết giải{{/if}}{{#if v.giftPending}} · 🎁 Chờ {{v.giftPending}} phần{{/if}}</small></div><b>{{v.balanceLabel}}</b><button type="button" class="btn btn-small" {{on "click" (fn this.bulkToggle v.id)}}>Bỏ</button></div>{{else}}<p>Chưa chọn ô.</p>{{/each}}</div>
               </div>
             {{/if}}
             {{#if this.newPondForm}}<div class="sm-wide sm-alert">Tạo hồ với {{this.draft.seat_count}} ô · nhắc trước {{this.draft.warning_minutes}} phút. Sau khi lưu, hồ sẵn sàng khai báo bảng giá ca.</div>{{/if}}
@@ -1622,7 +1632,7 @@ export default class SoraeManager extends Component {
             {{#each this.nav key="value" as |t|}}<button type="button" class="btn {{t.tone}} {{if t.active 'sm-active'}}" aria-pressed={{t.active}} disabled={{this.locked}} {{on "click" (fn this.changeTab t.value)}}><span aria-hidden="true">{{t.icon}}</span> {{t.label}}</button>{{/each}}
           </nav>
           {{#if this.archived}}<div class="sm-alert">Hồ đã lưu trữ · chỉ xem lịch sử. {{#if this.data.pond.purge_at}}Xóa vĩnh viễn vào {{this.archiveExpiry}}.{{/if}} Vào Thiết lập để khôi phục trước hạn.</div>{{/if}}
-          {{#if this.activeEvents.length}}<div class="sm-alert">Hồ có chương trình SORAE TRỰC TIẾP đang chạy/chờ tổng kết. Chọn chương trình khi nhận ô hoặc liên kết lượt đang câu. Ô giải cũ chưa liên kết vẫn độc lập.</div>{{/if}}
+          {{#if this.activeEvents.length}}<section class="sm-live-active"><strong>🏆 SORAE TRỰC TIẾP tại hồ</strong>{{#each this.activeEvents key="id" as |event|}}<div class="sm-active-event"><div><a href={{event.path}}><strong>{{event.title}}</strong></a><span class="sm-status-chip" data-status={{event.status}}>{{event.stateLabel}}</span><small>{{event.startLabel}}: {{event.time}} · {{event.endLabel}}: {{event.endTime}}</small></div>{{#if this.giftConsoleComponent}}<button type="button" class="btn sm-btn-purple" {{on "click" (fn this.openGiftConsole event.id null)}}>🎁 Quà</button>{{/if}}<a class="btn sm-btn-blue" href={{event.path}}>Điều hành</a></div>{{/each}}<small>Chọn chương trình khi nhận ô hoặc liên kết lượt đang câu. Lượt chưa liên kết vẫn độc lập.</small></section>{{/if}}
           {{/unless}}
           {{#if this.showSeats}}
             <div class="{{if this.embedded "sm-embedded-workspace" "sm-workspace"}}">
@@ -1653,6 +1663,7 @@ export default class SoraeManager extends Component {
                 {{#if this.visit}}
                   {{#if this.competitionSummary}}<div class="sm-competition-summary"><strong>🏆 Thông tin thi đấu</strong>{{#if this.competitionSummary.countLabel}}<span>{{this.competitionSummary.countLabel}} trong giải</span>{{/if}}{{#each this.competitionSummary.fishSummary key="species" as |f|}}<small>{{f.species}} · {{f.label}}</small>{{/each}}{{#each this.competitionSummary.awardLabels key="key" as |a|}}<small class="sm-competition-award">🏆 {{a.title}} · {{a.status}}</small>{{/each}}</div>{{/if}}
                   {{#unless this.currentProgramVisit}}<div class="sm-alert">Lượt đang liên kết chương trình khác. Không ghi cá hoặc thay đổi liên kết tại đây.</div>{{/unless}}
+                  {{#if this.visitGiftRows.length}}<div class="sm-competition-summary"><strong>🎁 Quà của lượt câu</strong>{{#each this.visitGiftRows key="@identity" as |gift|}}<small>{{gift.title}} · {{gift.reward}}: {{gift.total}} phần · Chờ {{gift.pending}} · Đã trao {{gift.delivered}}</small>{{/each}}</div>{{/if}}{{#if this.visit.tournament_active}}{{#if this.currentProgramVisit}}{{#if this.giftConsoleComponent}}<button type="button" class="btn sm-btn-purple" {{on "click" (fn this.openGiftConsole this.visit.tournament_id this.visit.id)}}>🎁 Quản lý quà giải đấu</button>{{/if}}{{/if}}{{/if}}
                   <div class="sm-person sm-row"><div><strong>{{if this.visit.guest_name this.visit.guest_name "Khách lẻ"}}</strong><small>{{this.visitPhone}}</small></div><button type="button" class="btn btn-small sm-btn-gray" disabled={{this.locked}} {{on "click" (fn this.openForm "edit_guest" null)}}>✎ Sửa</button></div>
                   <div class="sm-three"><div class="sm-info-blue"><small>◷ Giờ nhận</small><b>{{this.visitStart}}</b></div><div class="sm-info-amber"><small>◴ Hết ca</small><b>{{this.visitEnd}}</b></div><div class="sm-info-teal"><small>🐟 Cá đã lên</small><b>{{this.visit.fish_count}} con</b></div></div>
                   <div class="sm-actions sm-icons">
@@ -1710,7 +1721,7 @@ export default class SoraeManager extends Component {
                       <section class="sm-panel sm-history-dialog" role="dialog" aria-modal="true" aria-label="Lịch sử lượt câu" {{on "keydown" this.historyKeyDown}}>
                         <div class="sm-title"><h2>Lịch sử · Ô {{this.historySeat}}</h2><button type="button" class="btn sm-history-close" {{on "click" this.closeVisitHistory}}>Đóng</button></div>
                         <div class="sm-toolbar">{{#if this.visit}}<button type="button" class="btn sm-btn-blue" {{on "click" (fn this.historyMode "current")}}>Lượt hiện tại</button>{{/if}}<button type="button" class="btn sm-btn-teal" {{on "click" (fn this.historyMode "all")}}>Toàn bộ lịch sử ô</button></div>{{#if this.historyIsAll}}<div class="sm-toolbar"><label>Từ ngày<input type="date" value={{this.seatHistoryFrom}} {{on "input" (fn this.seatHistoryDate "seatHistoryFrom")}} /></label><label>Đến ngày<input type="date" value={{this.seatHistoryTo}} {{on "input" (fn this.seatHistoryDate "seatHistoryTo")}} /></label><button type="button" class="btn sm-btn-blue" {{on "click" this.seatHistoryFilter}}>Lọc</button></div>{{#each this.historySeatRows key="id" as |v|}}<button type="button" class="btn sm047-log sm-tone-blue" {{on "click" (fn this.historyChoose v.id)}}>👤 #{{v.id}} · {{if v.guest_name v.guest_name "Khách lẻ"}} · {{v.time}} · {{v.statusLabel}} · Tổng {{v.totalLabel}} · Còn {{v.dueLabel}}</button>{{else}}<p>Chưa có lượt câu.</p>{{/each}}<div class="sm-toolbar">{{#if this.historySeatPrev}}<button type="button" class="btn" {{on "click" (fn this.historySeatPage -1)}}>Trước</button>{{/if}}{{#if this.historySeatNext}}<button type="button" class="btn" {{on "click" (fn this.historySeatPage 1)}}>Sau</button>{{/if}}</div>{{/if}}{{#if this.visitHistory.visit}}<p>Chi tiết lượt #{{this.visitHistory.visit.id}} · {{this.visitHistory.visit.guest_name}}</p>{{/if}}
-                        <div class="sm-toolbar">{{#each this.visitHistoryFilters key="id" as |f|}}<button type="button" class="btn {{if f.selected "sm-btn-blue"}}" aria-pressed={{f.selected}} {{on "click" (fn this.filterVisitHistory f.id)}}>{{f.label}}</button>{{/each}}</div>
+                        <div class="sm-toolbar">{{#each this.visitHistoryFilters key="id" as |f|}}<button type="button" class="btn sm-bill-filter-v0421" data-tone={{f.tone}} aria-pressed={{f.selected}} {{on "click" (fn this.filterVisitHistory f.id)}}>{{f.label}}</button>{{/each}}</div>
                         {{#if this.visitHistoryLoading}}<p role="status">Đang tải lịch sử…</p>{{else if this.visitHistoryError}}<p class="sm-error" role="alert">{{this.visitHistoryError}}</p><button type="button" class="btn sm-btn-blue" {{on "click" this.retryVisitHistory}}>Thử lại</button>
                         {{else if this.visitHistory}}
                           <div class="sm-report-grid">{{#each this.visitRewardMetrics key="label" as |r|}}<div class="sm-tone-purple"><span>{{r.label}}</span><strong>{{r.value}}</strong></div>{{/each}}</div>
@@ -1735,7 +1746,7 @@ export default class SoraeManager extends Component {
                     <div class="sm-billing-row {{v.tone}}">
                       <div class="sm-billing-main">
                         <input type="checkbox" aria-label="Chọn hóa đơn #{{v.id}}" checked={{v.checked}} disabled={{if v.canPay this.billPayBlocked true}} {{on "change" (fn this.billCheck v.id)}} />
-                        <div class="sm-bill-identity"><strong>Ô {{v.seat}} · {{if v.guest_name v.guest_name "Khách lẻ"}}</strong><small>#{{v.id}} · {{v.time}}</small><small class="sm-bill-status">{{v.stateLabel}}{{#unless v.canPay}} · Đã tất toán{{/unless}}</small></div>
+                        <div class="sm-bill-identity"><strong>Ô {{v.seat}} · {{if v.guest_name v.guest_name "Khách lẻ"}}</strong><small>#{{v.id}} · Vào: {{v.time}}</small>{{#if v.closedTime}}<small>Trả ô: {{v.closedTime}} · {{v.durationText}}</small>{{else if v.expectedEnd}}<small>Hết ca dự kiến: {{v.expectedEnd}}</small>{{/if}}<div class="sm-bill-statuses"><span class="sm-status-chip" data-status={{v.visitTone}}>{{v.stateLabel}}</span><span class="sm-status-chip" data-status={{v.paymentTone}}>{{v.paymentLabel}}</span></div></div>
                         <div class="sm-bill-numbers"><small>Tổng {{v.totalLabel}}</small><small>Đã thu {{v.paidLabel}} · Cấn/giảm {{v.creditLabel}}</small></div>
                         <div class="sm-bill-due"><small>{{if v.canPay "Còn thu" "Đã thu"}}</small><strong>{{if v.canPay v.balanceLabel v.paidLabel}}</strong></div>
                         {{#if v.canPay}}<button type="button" class="btn sm-btn-green" disabled={{this.billPayBlocked}} {{on "click" (fn this.openBillPay v)}}>{{v.actionLabel}}</button>{{/if}}
@@ -1746,7 +1757,7 @@ export default class SoraeManager extends Component {
                         {{else if this.billDetail}}
                           {{#if this.canAddBillService}}<button type="button" class="btn sm-btn-amber" disabled={{this.locked}} {{on "click" this.openBillService}}>🛒 Thêm dịch vụ vào hóa đơn</button>{{/if}}
                           {{#each this.billDetailGroups key="kind" as |g|}}<h4>{{g.label}}</h4>{{#each g.rows key="id" as |l|}}<div class="sm-row {{if l.voided_at "sm-void"}}"><div><strong>{{l.name}}</strong><small>{{l.quantity}} × {{l.unitLabel}} / {{l.unit}}{{#if l.voided_at}} · Đã hủy: {{l.void_reason}}{{/if}}</small></div><b>{{l.total}}</b></div>{{/each}}{{/each}}
-                          <h4>Rung / Quà &amp; thưởng</h4><div class="sm-report-grid">{{#each this.billRewardMetrics key="label" as |r|}}<div class="sm-tone-purple"><span>{{r.label}}</span><strong>{{r.value}}</strong></div>{{/each}}</div>
+                          <h4>Rung / Quà &amp; thưởng</h4>{{#each this.billDetail.visit.program_gifts key="@identity" as |gift|}}<div class="sm-row"><div><strong>🎁 {{gift.reward}}</strong><small>{{gift.title}} · Chờ {{gift.pending}} · Đã trao {{gift.delivered}}</small></div></div>{{/each}}{{#if this.billDetail.visit.program_gifts.length}}{{#if this.giftConsoleComponent}}<button type="button" class="btn sm-btn-purple" {{on "click" (fn this.openGiftConsole this.billDetail.visit.tournament_id this.billDetail.visit.id)}}>Quản lý quà lượt này</button>{{/if}}{{/if}}<div class="sm-report-grid">{{#each this.billRewardMetrics key="label" as |r|}}<div class="sm-tone-purple"><span>{{r.label}}</span><strong>{{r.value}}</strong></div>{{/each}}</div>
                           {{#each this.billRewardRows key="id" as |r|}}<div class="sm-row {{if r.voided "sm-void"}}"><div><strong>{{r.name}}</strong><small>{{r.time}} · {{if r.gift "Quà hiện vật" r.methodLabel}}{{if r.voided " · Đã hủy"}}</small>{{#each r.images key="id" as |img|}}<a href={{img.url}} target="_blank" rel="noopener noreferrer">📎 Ảnh</a>{{/each}}{{#unless r.gift}}{{#if r.pending}}<small>Hồ phải trả khách · {{r.gift_name}}</small>{{else}}<small>Cấn {{r.offsetLabel}} · Trả {{r.cashLabel}}</small>{{/if}}{{/unless}}{{#if r.note}}<small>{{r.note}}</small>{{/if}}</div>{{#unless r.gift}}<b>{{r.amountLabel}}</b>{{/unless}}{{#if r.canSettle}}<button type="button" class="btn sm-btn-purple" {{on "click" (fn this.payVisitReward r)}}>Trao / trả</button>{{/if}}</div>{{else}}<small>Chưa có Rung / Quà.</small>{{/each}}
                           <h4>Lịch sử thực thu ({{this.billDetail.payment_count}})</h4>{{#each this.billPaymentRows key="id" as |r|}}<div class="sm-row"><div><strong>{{r.time}} · {{r.actorLabel}} · {{r.methodLabel}}</strong><small>{{r.note}}</small>{{#each r.images key="id" as |img|}}<a href={{img.url}} target="_blank" rel="noopener noreferrer">📎 Ảnh</a>{{/each}}</div><b>{{r.amountLabel}}</b></div>{{else}}<p>Chưa ghi nhận thu tiền.</p>{{/each}}
                           <div class="sm-pager">{{#if this.billHistoryPrev}}<button type="button" class="btn" {{on "click" (fn this.billHistoryPage -1)}}>Trước</button>{{/if}}<span>Trang {{this.billDetail.page}}</span>{{#if this.billHistoryNext}}<button type="button" class="btn" {{on "click" (fn this.billHistoryPage 1)}}>Sau</button>{{/if}}</div>
@@ -1883,7 +1894,7 @@ export default class SoraeManager extends Component {
             </section>
           {{else if this.showSettings}}
             <section class="sm-panel sm-settings-v045">
-              <div class="sm-title"><h2>Thiết lập hồ</h2><small>v0.4.20 Beta</small></div>
+              <div class="sm-title"><h2>Thiết lập hồ</h2><small>v0.4.21 Beta</small></div>
               {{#if this.settingsReady}}<div class="sm-toolbar">{{#each this.settingsSections key="id" as |t|}}<button type="button" aria-pressed={{t.active}} class="btn {{if t.active "sm-btn-teal" "sm-btn-gray"}}" {{on "click" (fn this.switchSetting t.id)}}>{{t.label}}</button>{{/each}}</div>{{/if}}
               {{#if this.settingsReady}}
               {{#if this.settingFeatures}}
@@ -1982,6 +1993,7 @@ export default class SoraeManager extends Component {
       {{else}}
         <section class="sm-panel"><h2>Chọn hồ câu</h2><p>Dùng hồ đã có từ SORAE TRỰC TIẾP hoặc tạo cơ sở mới. Mỗi hồ có dữ liệu quản lý độc lập.</p></section>
       {{/if}}
+      {{#if this.giftConsoleEvent}}{{#if this.giftConsoleComponent}}<div class="sm-gift-console-overlay"><section class="sm-panel sm-gift-console-dialog" role="dialog" aria-modal="true" aria-label="Quản lý quà giải đấu"><div class="sm-title"><h2>🎁 Quản lý quà giải đấu</h2><button type="button" class="btn" {{on "click" this.closeGiftConsole}}>Đóng</button></div><this.giftConsoleComponent @programId={{this.giftConsoleEvent}} @pondId={{this.pondId}} @visitId={{this.giftConsoleVisit}} /></section></div>{{/if}}{{/if}}
       {{#if this.catchItem}}{{#if this.liveWeighComponent}}<this.liveWeighComponent @item={{this.catchItem}} @managerPondId={{this.pondId}} @initialSeat={{this.selected}} @onlyWeigh={{true}} @onWeighClose={{this.closeCatch}} />{{/if}}{{/if}}
     </section>
   </template>
