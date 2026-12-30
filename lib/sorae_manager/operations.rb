@@ -324,6 +324,13 @@ module ::SoraeManager
       label = booking ? booking.guest_name : (str("guest_name", 120) || c&.name)
       now = Time.current
       start_at = @data["started_at"].present? ? local_time("started_at") : now
+      event_id = optional_id("tournament_id") || booking&.tournament_id
+      if event_id
+        last_release = TournamentVisit.where(tournament_id: event_id, seat: n, visit_id: @p.visits.select(:id)).maximum(:released_at)
+        if last_release && start_at < last_release && start_at.to_i / 60 == last_release.to_i / 60
+          start_at = last_release
+        end
+      end
       end_at = @data["ends_at"].present? ? local_time("ends_at") : start_at + plan.minutes.minutes
       check!(start_at <= now + 60 && end_at > start_at && end_at - start_at <= 7.days, "Giờ nhận/kết thúc không hợp lệ.")
       calendar_conflict!(n,start_at,end_at,except: booking&.id)
@@ -331,10 +338,23 @@ module ::SoraeManager
         check!(start_at >= booking.arrival_at - 1.hour && start_at < booking.ends_at, "Chỉ nhận ô gần giờ đặt; kiểm tra ngày giờ.")
       end
       phone = booking&.guest_phone || (@data.key?("guest_phone") ? str("guest_phone", 40).to_s : c&.phone)
+      if @data["save_as_customer"] == true && !c
+        check!(ModulePolicy.on?(@p, "customers") && (ModulePolicy.owner?(@p, @actor) || ModulePolicy.permissions(@p, @actor).include?("save_customer")), "Không có quyền lưu khách quen.")
+        check!(label.present?, "Nhập tên khách để lưu vào danh sách.")
+        normalized = phone.to_s.gsub(/\D/, "").sub(/\A(?:0084|84)(?=\d{9}\z)/, "0")
+        matches = normalized.present? ? @p.customers.where("regexp_replace(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), '^(0084|84)([0-9]{9})$', '0\\2') = ?", normalized).to_a : []
+        check!(matches.size <= 1 && matches.none? { |r| !r.active }, "SĐT trùng hoặc khách đã lưu trữ. Chọn khách quen có sẵn.")
+        c = matches.first
+        unless c
+          check!(@p.customers.count < 10_000, "Tối đa 10.000 khách quen.")
+          c = @p.customers.create!(name: label, phone: phone, active: true)
+        end
+        label = c.name
+        phone = c.phone
+      end
       visit = @p.visits.create!(seat: n, initial_seat: n, customer: c, guest_name: label, guest_phone: phone,
         started_at: start_at, ends_at: end_at, note: str("note", 500))
       add_plan!(visit, plan)
-      event_id = optional_id("tournament_id") || booking&.tournament_id
       check!(!booking&.tournament_id || event_id == booking.tournament_id, "Ô đặt giải phải nhận đúng chương trình.")
       check!(@data["fee_mode"] != "surcharge" || event_id, "Chọn chương trình trước khi thêm phí giải.")
       if event_id
@@ -709,19 +729,28 @@ module ::SoraeManager
             key = reference.delete_prefix("award:")
             result = t.manual_award_results[key] || t.confirmed_auto_awards.dig(key,"result")
             check!(category == "award" && result.present? && result["seat"].to_i.positive?, "Hạng mục chưa được xác nhận hoặc đã thay đổi.")
-            check!(!v || v.tournament_links.exists?(tournament_id: t.id,seat: result["seat"].to_i), "Ô nhận thưởng không khớp lượt chọn.")
+            if v
+              identity = defined?(::SoraeTournaments::Participation) ? ::SoraeTournaments::Participation.new(t).row_key(result) : result["session_key"]
+              check!(v.tournament_links.exists?(tournament_id: t.id,seat: result["seat"].to_i) && (identity.to_s.start_with?("visit:") ? identity == "visit:#{v.id}" : TournamentVisit.where(tournament_id: t.id,seat: result["seat"].to_i).count == 1), "Giải thuộc lượt câu khác hoặc chưa xác định được lượt nhận.")
+            end
           elsif reference.start_with?("spontaneous:")
             key = reference.delete_prefix("spontaneous:")
             reward = Array(t.spontaneous_gifts).find { |r| r["id"].to_s.downcase == key }
             check!(category == "rung" && reward && reward["delivered"] && !reward["cancelled"], "Rung đột xuất chưa trao hoặc không tồn tại.")
-            check!(!v || v.tournament_links.exists?(tournament_id: t.id,seat: reward["seat"].to_i), "Ô nhận Rung không khớp lượt chọn.")
+            if v
+              links = TournamentVisit.where(tournament_id: t.id,seat: reward["seat"].to_i)
+              stamp = Time.iso8601(reward["session_key"].to_s) rescue nil
+              check!(links.exists?(visit_id: v.id) && (stamp ? stamp.to_i == v.started_at.to_i : links.count == 1), "Rung thuộc lượt câu khác hoặc chưa xác định được lượt nhận.")
+            end
           else
             match = /\Agift:(\d+):(\d+)\z/.match(reference)
             check!(match && %w[gift rung].include?(category), "Mã quà không hợp lệ.")
             gift = t.gift_programs.find(match[1])
             grant = gift.grants.find(match[2])
             check!(grant.delivered_at.present?, "Chỉ ghi chi sau khi đã xác nhận trao quà.")
-            check!(!v || v.tournament_links.exists?(tournament_id: t.id, seat: grant.seat), "Ô nhận quà không khớp lượt chọn.")
+            if v
+              check!(v.tournament_links.exists?(tournament_id: t.id,seat: grant.seat) && (grant.session_key.to_s.start_with?("visit:") ? grant.session_key == "visit:#{v.id}" : TournamentVisit.where(tournament_id: t.id,seat: grant.seat).count == 1), "Quà thuộc lượt câu khác hoặc chưa xác định được lượt nhận.")
+            end
           end
         end
       end

@@ -912,3 +912,8 @@
 .sm-gift-console-overlay { position:fixed; inset:0; z-index:10100; display:flex; align-items:center; justify-content:center; padding:12px; background:rgba(0,0,0,.65); box-sizing:border-box; }
 .sm-gift-console-dialog { width:min(900px,100%); max-height:90dvh; overflow:auto; box-sizing:border-box; background:var(--secondary); color:var(--primary); border:1px solid var(--primary-low); border-radius:12px; padding:12px; }
 @media(max-width:600px) { .sm-gift-console-overlay { align-items:flex-end; padding:0; } .sm-gift-console-dialog { max-height:92dvh; padding:10px; padding-bottom:max(12px,env(safe-area-inset-bottom)); border-radius:12px 12px 0 0; } }
+
+/* Quick save customer: checkbox text must never inherit completion styling. */
+.sm-quick-customer { display:flex; align-items:center; gap:.5rem; width:100%; min-width:0; cursor:pointer; }
+.sm-quick-customer input[type="checkbox"] { width:1.15rem !important; height:1.15rem; flex:0 0 1.15rem; margin:0; }
+.sm-quick-customer span,.sm-quick-customer input:checked + span { text-decoration:none !important; white-space:normal; overflow-wrap:break-word; }

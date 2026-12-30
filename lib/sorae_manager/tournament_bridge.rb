@@ -27,16 +27,23 @@ module ::SoraeManager
       ::SoraeTournaments::Tournament.where(pond_id: profile.pond_id, owner_id: profile.pond.owner_id)
     end
 
-    # Competition rankings and manual prizes are keyed by physical seat, not
-    # visit. An already-used seat cannot score for a replacement guest in the
-    # same running competition. Daily events and ordinary fishing stay reusable.
-    def self.check_competition_seat!(t, seat)
+    # Reuse seats only when the Live version can preserve competition results
+    # by visit. Daily events and ordinary fishing remain reusable.
+    def self.check_competition_seat!(t, seat, preserve: false)
       return unless t.competition? && %w[running settling].include?(t.status)
       cutoff = t.actual_started_at || t.starts_at
       released = TournamentVisit.where(tournament_id: t.id, seat: seat).where.not(released_at: nil)
       prior = released.where("released_at >= ?", cutoff).exists?
       scored = released.exists? && t.weighings.valid_records.exists?(seat: seat)
-      require!(!prior && !scored, "Ô đã có lượt hoặc thành tích trong giải này. Có thể nhận ô ngoài giải; không nhận người mới vào cùng giải.")
+      return unless prior || scored
+      require!(t.live? && full_supported? && ::SoraeTournaments::MANAGER_PROTOCOL >= 4 && defined?(::SoraeTournaments::Participation), "Cần cập nhật SORAE TRỰC TIẾP hỗ trợ nhiều lượt trên cùng ô.")
+      # Only stamp historical awards under the tournament lock, and never
+      # affect the old visit, fish, gift, or invoice rows.
+      begin
+        ::SoraeTournaments::Participation.new(t).preserve_before_reuse!(seat) if preserve
+      rescue ArgumentError => e
+        raise RuleError, e.message
+      end
     end
 
     def self.book!(profile, booking, actor)
@@ -129,7 +136,7 @@ module ::SoraeManager
           "Chỉ liên kết chương trình chưa hết giờ của đúng hồ (giải đăng ký cần bốc thăm trước).")
         require!(visit.seat.between?(1, [t.capacity, profile.seat_count].min), "Ô không có trong cả sơ đồ hồ và giải đấu.")
         require!(!visit.tournament_links.exists?, "Lượt câu đã liên kết chương trình. Không tự sao chép sang giải khác.")
-        check_competition_seat!(t, visit.seat)
+        check_competition_seat!(t, visit.seat, preserve: true)
         row = nil
         if t.live?
           row = t.seat_assignments.find_or_initialize_by(seat: visit.seat)
@@ -140,6 +147,7 @@ module ::SoraeManager
           require!(t.drawn_at && t.approved.exists?(seat: visit.seat), "Ô này chưa có cần thủ được duyệt và bốc thăm.")
         end
         require!(visit.started_at <= t.ends_at && visit.ends_at > t.starts_at, "Ca câu không giao thời gian chương trình.")
+        require!(!TournamentVisit.where(tournament_id: t.id,seat: visit.seat).where("released_at > ?",visit.started_at).exists?, "Giờ nhận mới không được trùng lượt đã trả ô.")
         require!(%w[base surcharge free].include?(fee_mode), "Chế độ phí giải không hợp lệ.")
         if fee_mode == "surcharge"
           visit.lines.create!(kind: "event_fee", name: "Phí giải: #{t.title}"[0,120], unit: "Lượt", unit_price: surcharge, quantity: 1)
