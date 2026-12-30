@@ -62,6 +62,7 @@ module ::SoraeManager
 
     def self.erase!(pond, profile, actor_id, purge)
       tournaments = pond.tournaments.order(:id).lock.to_a
+      raise RuleError, "SORAE SAFE: Hồ có hồ sơ đang được lưu giữ. Không xóa dữ liệu." if tournaments.any? { |t| t.respond_to?(:safe_hold) && t.safe_hold }
       ids = tournaments.map(&:id)
       # Refuse corrupt or cross-pond links rather than deleting any other pond's data.
       own_visits = profile ? profile.visits.select(:id) : Visit.none.select(:id)
@@ -124,6 +125,7 @@ module ::SoraeManager
       with_target(id) do |pond, profile|
         next unless profile&.archived_at && profile.purge_at
         if profile.purge_at <= now
+          next if TournamentBridge.safe_supported? && pond.tournaments.where(safe_hold: true).exists?
           ensure_idle!(pond, profile)
           erase!(pond, profile, Discourse.system_user.id, true)
         elsif profile.purge_at <= now + 3.days && !profile.archive_notice_at

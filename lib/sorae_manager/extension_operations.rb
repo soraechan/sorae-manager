@@ -500,6 +500,7 @@ module ::SoraeManager
     end
 
     def quick_reward_for_visit(v)
+      TournamentBridge.safe_visit!(v, reward: true)
       kind = str("kind",12,required:true)
       check!(%w[flip ring].include?(kind) && ModulePolicy.on?(@p,kind) && ModulePolicy.on?(@p,"catch"),"Chức năng chưa bật.")
       f = item(@p.fish_types.where(catalog_active:true),"fish_type_id")
@@ -557,6 +558,7 @@ module ::SoraeManager
     def claim_reward
       r = item(@p.fish_movements.where(kind: "catch").where.not(outcome: "void"),"movement_id")
       v = @p.visits.where.not(status: "cancelled").find(r.visit_id)
+      TournamentBridge.safe_visit!(v, reward: true)
       rule = item(@p.reward_rules,"reward_rule_id")
       source_catch = v.catches.find(r.catch_id)
       check!(!source_catch.live_weighing_id || ModulePolicy.owner?(@p,@actor), "Chỉ chủ hồ được ghi thưởng cá của giải.")
@@ -605,6 +607,7 @@ module ::SoraeManager
     def settle_reward
       claim = item(@p.reward_claims.where(voided_at: nil),"claim_id")
       v = @p.visits.where.not(status: "cancelled").find(claim.visit_id)
+      TournamentBridge.safe_visit!(v, reward: true)
       check!(ModulePolicy.owner?(@p,@actor) || !v.tournament_links.exists?, "Không có quyền thay đổi thưởng của giải.")
       amount = int("amount",0,claim.balance)
       method = str("method",20,required: true)

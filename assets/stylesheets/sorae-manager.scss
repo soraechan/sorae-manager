@@ -829,3 +829,13 @@
     .sm0417-log-filters .btn { min-height: 44px; }
   }
 }
+
+/* SORAE SAFE status: wrap instead of reducing text on mobile. */
+.sm-safe-status {
+  display:inline-block; max-width:100%; white-space:normal; overflow-wrap:anywhere;
+  padding:.25rem .55rem; border-radius:.45rem; border:1px solid currentColor;
+  color:var(--primary); background:var(--primary-very-low);
+}
+.sm-safe-status[data-safe="pending"], .sm-safe-status[data-safe="changes"] {color:#8c5900;background:#fff1c9;}
+.sm-safe-status[data-safe="rejected"], .sm-safe-status[data-safe="suspended"] {color:#9e2934;background:#ffe4e6;}
+.sm-safe-status[data-safe="approved"] {color:#136749;background:#d9f7e7;}
