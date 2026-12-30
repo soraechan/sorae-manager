@@ -218,7 +218,7 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     post "/giai-dau/create.json", params: { manager_pond_id: pond.id, tournament: {
       mode: "live", program_kind: "tournament", recording_mode: "flexible",
       title: "Giải liên kết", pond_name: "Tên không được thay ID", address: "Hà Nội", capacity: "45",
-      award_categories_json: [{key:"biggest",kind:"biggest"},{key:"most",kind:"most",species_scope:"all"}].to_json,
+      award_categories_json: [{key:"biggest",kind:"biggest"},{key:"most",kind:"most",species_scope:"all"},{key:"old-custom",kind:"custom",title:"Giải cũ"}].to_json,
       fishing_type: "Câu đài", starts_at: local.call(1.hour.ago), ends_at: local.call(2.hours.from_now),
     } }
     expect(response.status).to eq(201), response.body
@@ -301,11 +301,38 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     expect(response.parsed_body["seats"].first["public_angler"]).to eq("Khách mới")
     expect(response.parsed_body["history"].map { |r| r["public_angler"] }).to contain_exactly("Anh Cường", "Khách mới")
     expect(response.parsed_body["history"].all? { |r| r["session_label"].present? }).to eq(true)
+    visits_by_name = response.parsed_body["history"].index_by { |r| r["public_angler"] }
+    expect(visits_by_name["Anh Cường"]["session_label"]).to start_with("Ca 1 · Vào")
+    expect(visits_by_name["Khách mới"]["session_label"]).to start_with("Ca 2 · Vào")
+
     kept = response.parsed_body["awards"].find { |a| a["key"] == "biggest" }
     expect(kept["confirmed"]).to eq(true)
     expect(kept["result"]).to include("weight_grams"=>3000,"public_angler"=>"Anh Cường")
+    expect(kept["result"]["session_label"]).to start_with("Ca 1 · Vào")
     expect(response.parsed_body["ranking"].map { |r| r["weight_grams"] }).to eq([5000,3000])
     expect(response.body).not_to include("0912345678", "0987654321", "manager_visit_id", "session_key")
+    # Simulate pre-0.1.41 prizes for a reused seat where the old guest cannot
+    # be resolved. A stale auto result also stays visible pending review.
+    t.reload
+    old_manual = {"seat"=>1,"recipient"=>"Khách cũ chưa xác định","confirmed_at"=>Time.current.iso8601}
+    old_auto = {"result"=>{"seat"=>1,"fish_count"=>2},"token"=>"old-stale-token","confirmed_at"=>Time.current.iso8601}
+    t.update!(manual_award_results:t.manual_award_results.merge("old-custom"=>old_manual),
+      confirmed_auto_awards:t.confirmed_auto_awards.merge("most"=>old_auto))
+    success(p,"batch_release",{visit_ids:[replacement.id],confirm_release:true,confirm_unpaid:true})
+    success(p,"receive",{seat:1,plan_id:plan.id,tournament_id:t.id,guest_name:"Khách thứ ba",fee_mode:"base"})
+    third = p.visits.find_by!(seat:1,status:"open")
+    expect(t.reload.manual_award_results["old-custom"]).to eq(old_manual.merge("session_key"=>"legacy-seat:1"))
+    expect(t.confirmed_auto_awards["most"]).to include("legacy_review"=>true)
+    expect(t.confirmed_auto_awards["most"]["result"]).to eq(old_auto["result"].merge("session_key"=>"legacy-seat:1"))
+    expect(t.weighings.where(manager_visit_id:third.id).count).to eq(0)
+    get "/giai-dau/#{t.id}.json"
+    old = response.parsed_body["awards"].find { |a| a["key"] == "old-custom" }
+    expect(old["result"]["recipient"]).to eq("Khách cũ chưa xác định")
+    expect(old["result"]["public_angler"]).not_to eq("Khách thứ ba")
+    expect(old["result"]["session_label"]).to eq("Lượt cũ chưa xác định giờ")
+    held = response.parsed_body["awards"].find { |a| a["key"] == "most" }
+    expect(held).to include("needs_reconfirm"=>true, "confirmed"=>false)
+    expect(held["result"]["fish_count"]).to eq(2)
     sign_in(other_owner)
     get "/giai-dau/#{t.id}.json", params: { manager_pond_id: pond.id }
     expect(response.status).to eq(404)

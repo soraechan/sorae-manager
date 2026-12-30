@@ -731,7 +731,7 @@ module ::SoraeManager
             check!(category == "award" && result.present? && result["seat"].to_i.positive?, "Hạng mục chưa được xác nhận hoặc đã thay đổi.")
             if v
               identity = defined?(::SoraeTournaments::Participation) ? ::SoraeTournaments::Participation.new(t).row_key(result) : result["session_key"]
-              check!(v.tournament_links.exists?(tournament_id: t.id,seat: result["seat"].to_i) && (identity.to_s.start_with?("visit:") ? identity == "visit:#{v.id}" : TournamentVisit.where(tournament_id: t.id,seat: result["seat"].to_i).count == 1), "Giải thuộc lượt câu khác hoặc chưa xác định được lượt nhận.")
+              check!(v.tournament_links.exists?(tournament_id: t.id,seat: result["seat"].to_i) && (identity.to_s.start_with?("visit:") ? identity == "visit:#{v.id}" : !identity.to_s.start_with?("legacy-") && TournamentVisit.where(tournament_id: t.id,seat: result["seat"].to_i).count == 1), "Giải thuộc lượt câu khác hoặc chưa xác định được lượt nhận.")
             end
           elsif reference.start_with?("spontaneous:")
             key = reference.delete_prefix("spontaneous:")

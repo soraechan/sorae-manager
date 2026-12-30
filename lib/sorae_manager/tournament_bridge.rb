@@ -35,7 +35,9 @@ module ::SoraeManager
       released = TournamentVisit.where(tournament_id: t.id, seat: seat).where.not(released_at: nil)
       prior = released.where("released_at >= ?", cutoff).exists?
       scored = released.exists? && t.weighings.valid_records.exists?(seat: seat)
-      return unless prior || scored
+      old_award = t.live? && (t.manual_award_results.values.any? { |r| r["seat"].to_i == seat } ||
+        t.confirmed_auto_awards.values.any? { |r| r.dig("result", "seat").to_s.to_i == seat })
+      return unless prior || scored || old_award
       require!(t.live? && full_supported? && ::SoraeTournaments::MANAGER_PROTOCOL >= 4 && defined?(::SoraeTournaments::Participation), "Cần cập nhật SORAE TRỰC TIẾP hỗ trợ nhiều lượt trên cùng ô.")
       # Only stamp historical awards under the tournament lock, and never
       # affect the old visit, fish, gift, or invoice rows.
