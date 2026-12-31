@@ -1023,7 +1023,7 @@ export default class SoraeManager extends Component {
   get integrationReady(){return this.data?.integration_available;}
   get eventChoices(){
     if(this.embedded)return this.receiveHere?[choice(this.embeddedEvent.id,this.embeddedEvent.title)]:[];
-    return (this.data?.live_events||[]).filter(t=>Number(t.capacity)>=this.selected&&this.eventOpen(t)).map(t=>choice(t.id,t.title));
+    return (this.data?.live_events||[]).filter(t=>Number(t.capacity)>=this.selected&&!(t.excluded_seats||[]).includes(this.selected)&&this.eventOpen(t)).map(t=>choice(t.id,t.title));
   }
   get bookingEvents(){return [choice("","Không liên kết giải"),...this.eventChoices.filter(o=>this.embedded?this.embeddedEvent?.mode==="live":this.data.live_events.some(t=>String(t.id)===o.value&&t.mode==="live"))];}
   get receiveEvents(){return [choice("","Không liên kết giải"),...this.eventChoices];}
@@ -1929,7 +1929,7 @@ export default class SoraeManager extends Component {
             </section>
           {{else if this.showSettings}}
             <section class="sm-panel sm-settings-v045">
-              <div class="sm-title"><h2>Thiết lập hồ</h2><small>v0.4.24 Beta</small></div>
+              <div class="sm-title"><h2>Thiết lập hồ</h2><small>v0.4.25 Beta</small></div>
               {{#if this.settingsReady}}<div class="sm-toolbar sm024-settings-tabs">{{#each this.settingsSections key="id" as |t|}}<button type="button" aria-pressed={{t.active}} class="btn {{if t.active "sm-btn-teal" "sm-btn-gray"}}" data-setting={{t.id}} {{on "click" (fn this.switchSetting t.id)}}>{{t.label}}</button>{{/each}}</div>{{/if}}
               {{#if this.settingsReady}}
               {{#if this.settingFeatures}}

@@ -224,6 +224,7 @@ module ::SoraeManager
         .order(Arel.sql("CASE WHEN status IN ('open','running','settling') THEN 0 ELSE 1 END"), starts_at: :desc).limit(100).map do |t|
           policy = policies[t.id]
           t.slice(:id, :title, :status, :program_kind, :public_slug, :starts_at, :ends_at, :actual_started_at, :stopped_at, :mode, :capacity, :fee_vnd).merge(competition: t.competition?, booked_count: t.seat_assignments.booked.count,
+            excluded_seats: t.respond_to?(:excluded_seats) ? t.excluded_seats : [],
             fee_mode: policy&.fee_mode || "base", surcharge: policy&.surcharge || 0, budget: policy&.budget || 0)
         end
       {

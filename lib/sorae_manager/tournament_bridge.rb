@@ -30,6 +30,7 @@ module ::SoraeManager
     # Reuse seats only when the Live version can preserve competition results
     # by visit. Daily events and ordinary fishing remain reusable.
     def self.check_competition_seat!(t, seat, preserve: false)
+      require!(!t.respond_to?(:excluded_seat?) || !t.excluded_seat?(seat), "Ô không tham gia giải đấu. Có thể nhận ô độc lập không liên kết giải.")
       return unless t.competition? && %w[running settling].include?(t.status)
       cutoff = t.actual_started_at || t.starts_at
       released = TournamentVisit.where(tournament_id: t.id, seat: seat).where.not(released_at: nil)
@@ -57,6 +58,7 @@ module ::SoraeManager
           "Chương trình không còn nhận đặt ô.")
         require!(booking.seat.between?(1, [t.capacity, profile.seat_count].min), "Ô không có trong cả sơ đồ hồ và giải đấu.")
         require!(booking.arrival_at < t.ends_at, "Giờ đến phải trước giờ hết chương trình.")
+        require!(!t.respond_to?(:entries) || !t.entries.where(received_at: nil).exists?(seat: booking.seat), "Ô đã bốc cho suất đăng ký, nhận ô từ danh sách giải.")
         require!(!t.seat_assignments.booked.exists?(seat: booking.seat), "Ô giải đã có khách hoặc được đặt trước.")
         check_competition_seat!(t, booking.seat)
         row = t.seat_assignments.find_or_initialize_by(seat: booking.seat)
@@ -85,6 +87,7 @@ module ::SoraeManager
       t.with_lock do
         require!(target.between?(1, [t.capacity, profile.seat_count].min), "Ô đích không có trong cả sơ đồ hồ và giải đấu.")
         require!(%w[open running].include?(t.status) && !t.seat_assignments.booked.exists?(seat: target), "Không đổi ô đặt của giải đã hết giờ hoặc ô đích không trống.")
+        require!(!t.respond_to?(:entries) || !t.entries.where(received_at: nil).exists?(seat: target), "Ô đích đã bốc cho suất đăng ký.")
         check_competition_seat!(t, target)
         row = t.seat_assignments.find_by!(seat: booking.seat)
         require!(row.reserved? && !row.occupied?, "Ô đặt giải đã thay đổi.")
@@ -115,6 +118,7 @@ module ::SoraeManager
         require!(t.deleted_at.nil? && %w[running settling finished].include?(t.status), "Chỉ đối soát chương trình đã/đang thi đấu.")
         require!(visit.closed_at && visit.started_at < t.ends_at && visit.closed_at > t.starts_at && visit.seat <= t.capacity, "Lượt đã trả ô không giao thời gian giải.")
         require!(t.live? || (t.drawn_at && t.approved.exists?(seat: visit.seat)), "Ô đăng ký chưa được duyệt và bốc thăm.")
+        require!(!t.respond_to?(:excluded_seat?) || !t.excluded_seat?(visit.seat), "Ô không tham gia giải đấu.")
         require!(visit.seat == visit.initial_seat, "Lượt từng đổi ô cần đối soát thủ công.")
         require!(!visit.tournament_links.exists?, "Lượt đã liên kết giải.")
         overlapping = TournamentVisit.where(tournament_id: t.id, seat: visit.seat).joins(:visit)
@@ -162,6 +166,13 @@ module ::SoraeManager
           log!(t, "check_in", visit.seat, actor, visit.started_at, visit.ends_at)
         end
         link = visit.tournament_links.create!(tournament_id: t.id, seat: visit.seat)
+        if t.respond_to?(:entries) && defined?(::SoraeTournaments::Entry)
+          begin
+            ::SoraeTournaments::Entry.mark_received!(t, visit.seat, visit.guest_name, visit_id: visit.id)
+          rescue ArgumentError => e
+            raise RuleError, e.message
+          end
+        end
         link
       end
     end

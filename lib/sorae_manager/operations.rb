@@ -338,6 +338,16 @@ module ::SoraeManager
         check!(start_at >= booking.arrival_at - 1.hour && start_at < booking.ends_at, "Chỉ nhận ô gần giờ đặt; kiểm tra ngày giờ.")
       end
       phone = booking&.guest_phone || (@data.key?("guest_phone") ? str("guest_phone", 40).to_s : c&.phone)
+      if event_id && TournamentBridge.supported?
+        event = TournamentBridge.event_scope(@p).find(event_id)
+        if event.respond_to?(:entries)
+          entry = event.entries.find_by(seat: n, received_at: nil)
+          if entry && !c && !booking
+            label = entry.name if label.blank?
+            phone = entry.phone if phone.blank?
+          end
+        end
+      end
       if @data["save_as_customer"] == true && !c
         check!(ModulePolicy.on?(@p, "customers") && (ModulePolicy.owner?(@p, @actor) || ModulePolicy.permissions(@p, @actor).include?("save_customer")), "Không có quyền lưu khách quen.")
         check!(label.present?, "Nhập tên khách để lưu vào danh sách.")
