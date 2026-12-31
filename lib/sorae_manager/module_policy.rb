@@ -57,12 +57,12 @@ module ::SoraeManager
       "batch_release"=>"bulk", "close_day"=>"close", "record_catch"=>"catch", "edit_catch"=>"catch", "managed_catch"=>"catch",
       "extend"=>"extend", "move"=>"move", "edit_session"=>"edit_session", "grant_visit_reward"=>"reward",
       "customer_debt_adjust"=>"debt", "save_fish_type"=>"fish", "fish_document"=>"fish",
-      "link_tournament"=>"live", "link_history"=>"live", "save_program_finance"=>"live",
+      "receive_competition_batch"=>"live", "link_tournament"=>"live", "link_history"=>"live", "save_program_finance"=>"live",
       "inventory_type"=>"inventory", "inventory_reconcile"=>"inventory", "inventory_stock"=>"inventory"
     }.freeze
     OWNER_ONLY = %w[configure rename_pond archive_pond restore_pond save_modules order_modules save_layout save_overview_mode save_dashboard delete_customer save_quick_visibility save_fish_catalog save_fish_group delete_fish_group order_fish_group delete_fish_catalog save_plan_group delete_plan_group delete_plan order_plan ring_stock delete_reward_rule save_member remove_member
       save_reward_rule inventory_type inventory_reconcile save_plan save_category save_product save_fish_type
-      link_tournament link_history save_program_finance].freeze
+      link_tournament link_history save_program_finance receive_competition_batch].freeze
     STAFF_ACTIONS = %w[book book_calendar move_booking cancel_booking receive extend edit_session edit_guest add_service add_services
       void_line move record_catch void_catch checkout pay release cancel_visit add_expense void_expense add_income void_income
       batch_release release_unpaid batch_pay close_day customer_debt_pay customer_debt_adjust save_customer fish_document fish_settlement

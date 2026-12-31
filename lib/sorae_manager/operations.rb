@@ -19,7 +19,7 @@ module ::SoraeManager
     include ExtensionOperations
     MAX_MONEY = 100_000_000
     ACTIONS = %w[configure save_category save_product save_plan save_customer
-      book move_booking cancel_booking receive extend edit_session edit_guest add_service add_services void_line move record_catch edit_catch void_catch
+      book move_booking cancel_booking receive receive_competition_batch extend edit_session edit_guest add_service add_services void_line move record_catch edit_catch void_catch
       checkout pay release link_tournament link_history cancel_visit add_expense void_expense save_program_finance add_income void_income
       rename_pond archive_pond restore_pond batch_release release_unpaid batch_pay close_day customer_debt_pay customer_debt_adjust
       save_fish_type fish_document fish_settlement book_calendar grant_visit_reward
@@ -311,6 +311,26 @@ module ::SoraeManager
     def add_plan!(visit, plan)
       visit.lines.create!(kind: "fishing", name: plan.name, unit: "Ca", unit_price: plan.price,
         quantity: 1, source_id: plan.id, minutes: plan.minutes)
+    end
+
+    # Profile lock is held by command; acquire the event lock in the same order as receive.
+    def receive_competition_batch
+      raise Discourse::InvalidAccess unless ModulePolicy.owner?(@p, @actor)
+      check!(TournamentBridge.supported? && ModulePolicy.on?(@p, "live"), "Liên kết giải chưa bật.")
+      event = TournamentBridge.event_scope(@p).find(optional_id("tournament_id"))
+      plan = item(@p.plans.where(active: true), "plan_id")
+      ids = @data["entry_ids"]
+      check!(ids.is_a?(Array) && ids.size.between?(1, 25) && ids.all? { |id| id.is_a?(Integer) && id.positive? } && ids.uniq == ids, "Chọn tối đa 25 suất khác nhau.")
+      event.with_lock do
+        check!(event.deleted_at.nil? && event.manager_managed? && event.live? && event.competition? && event.respond_to?(:entries) && %w[open running].include?(event.status), "Giải không cho nhận ô.")
+        entries = event.entries.where(id: ids, attendance: "arrived", received_at: nil).where.not(seat: nil).order(:seat).to_a
+        check!(entries.size == ids.size, "Danh sách vừa thay đổi. Tải lại rồi kiểm tra.")
+        results = entries.map do |entry|
+          Operations.new(@p, @actor, { "seat" => entry.seat, "plan_id" => plan.id, "tournament_id" => event.id,
+            "guest_name" => entry.name, "guest_phone" => entry.phone.to_s, "fee_mode" => "preset", "paid_now" => false }).execute!("receive")
+        end
+        { tournament_id: event.id, entry_ids: ids, visits: results }
+      end
     end
 
     def receive

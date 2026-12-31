@@ -40,7 +40,11 @@ client=read("assets/javascripts/discourse/components/sorae-manager.gjs")
 actions=re.search(r"ACTIONS = %w\[([\s\S]+?)\]",ops).group(1).split()
 for a in actions:
     check(f"def {a}\n" in ops,f"service missing {a}")
-    check(f'case "{a}"' in client or f'"{a}"' in client,f"client missing {a}")
+    # The batch registration workflow is owned by the Live component, which calls the Manager endpoint.
+    if a == "receive_competition_batch":
+        check('"paid_now" => false' in ops and 'event.with_lock do' in ops, "cross-plugin batch safeguards")
+    else:
+        check(f'case "{a}"' in client or f'"{a}"' in client,f"client missing {a}")
 for f in ROOT.glob("app/models/sorae_manager/*.rb"):
     table=re.search(r'self.table_name = "([^"]+)"',f.read_text()).group(1)
     check(f"create_table :{table}" in migration,f"table missing: {table}")

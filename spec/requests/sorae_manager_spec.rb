@@ -208,6 +208,46 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     expect(p.visits.where(status: "open", seat: 1).count).to eq(1)
   end
 
+  it "receives registered competition seats atomically without recording duplicate payment" do
+    sign_in(owner)
+    SiteSetting.sorae_giai_dau_manager_only = true
+    pond = pond_for(owner, "batch-registration")
+    p = activate(pond)
+    _, _, plan = catalog(p)
+    local = ->(time) { time.in_time_zone("Asia/Ho_Chi_Minh").strftime("%Y-%m-%dT%H:%M") }
+    post "/giai-dau/create.json", params: { manager_pond_id: pond.id, tournament: {
+      mode: "live", program_kind: "tournament", recording_mode: "flexible", title: "Giải nhận nhóm",
+      pond_name: pond.name, address: "Hà Nội", capacity: p.seat_count.to_s, fishing_type: "Câu đài",
+      award_categories_json: [{key: "biggest", kind: "biggest"}].to_json,
+      starts_at: local.call(1.hour.ago), ends_at: local.call(2.hours.from_now)
+    } }
+    expect(response.status).to eq(201), response.body
+    t = SoraeTournaments::Tournament.find(response.parsed_body["id"])
+    post "/giai-dau/#{t.id}/entries.json", params: { operation: "add", name: "Anh A", quantity: "2" }
+    expect(response.status).to eq(200), response.body
+    rows = t.entries.order(:entry_number).to_a
+    rows.each_with_index do |entry, i|
+      post "/giai-dau/#{t.id}/entries.json", params: { operation: "attendance", entry_id: entry.id, attendance: "arrived" }
+      expect(response.status).to eq(200)
+      post "/giai-dau/#{t.id}/entries.json", params: { operation: "assign", entry_id: entry.id, seat: (i + 1).to_s }
+      expect(response.status).to eq(200)
+    end
+    payload = { tournament_id: t.id, plan_id: plan.id, entry_ids: rows.map(&:id) }
+    success(p, "receive", { seat: 2, plan_id: plan.id, guest_name: "Khách khác" })
+    command(p, "receive_competition_batch", payload)
+    expect(response.status).to eq(422)
+    expect(t.entries.where.not(received_at: nil).count).to eq(0)
+    expect(p.visits.where(seat: 1).count).to eq(0)
+    # The independent customer is released using normal Manager operations.
+    v = p.visits.find_by!(seat: 2)
+    success(p, "release_unpaid", { visit_id: v.id, confirm_unpaid: true })
+    success(p, "receive_competition_batch", payload)
+    expect(t.entries.where.not(received_at: nil).count).to eq(2)
+    expect(p.visits.where(status: "open").map(&:paid_amount)).to eq([0, 0])
+    command(p, "receive_competition_batch", payload)
+    expect(response.status).to eq(422)
+  end
+
   it "creates a Manager event for the exact pond, links occupancy, keeps financial data private and records fish once" do
     sign_in(owner)
     SiteSetting.sorae_giai_dau_manager_only = true
