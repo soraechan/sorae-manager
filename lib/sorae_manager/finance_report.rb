@@ -127,7 +127,7 @@ module ::SoraeManager
         tournament: @t && @t.slice(:id,:title,:status,:program_kind,:starts_at,:ends_at,:deleted_at),
         settings: settings, summary: totals, staff_totals:staff_totals, ledger_total:[actor_scope(payments).count,actor_scope(incomes).count,actor_scope(expenses).count].max, page: page, ledger_page: ledger_page,
         period: @period && [@period.begin.iso8601,@period.end.iso8601],
-        visits: visits.order(started_at: :desc,id: :desc).offset((page-1)*50).limit(50).includes(:lines,:catches).map { |v| presenter.visit_row(v, line_rows: false) },
+        visits: visits.order(started_at: :desc,id: :desc).offset((page-1)*50).limit(50).includes(:lines,:catches).map { |v| row = presenter.visit_row(v, line_rows: false); row.merge(session_ca: presenter.session_ca(v,v.seat,row[:tournament_id])) },
         payments: self.class.actor_rows(payment_rows.to_a) { |r| r.slice(:id,:visit_id,:amount,:payment_method,:paid_at,:note) },
         incomes: self.class.actor_rows(income_rows.to_a) { |r| r.slice(:id,:tournament_id,:name,:category,:amount,:payment_method,:reference,:received_at,:note,:voided_at) },
         expenses: self.class.actor_rows(expense_rows.to_a) { |r| r.slice(:id,:tournament_id,:name,:category,:amount,:payment_method,:reference,:visit_id,:credit_amount,:spent_at,:note,:voided_at).merge(cash_amount: r.cash_amount) },

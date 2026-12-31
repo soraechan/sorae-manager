@@ -58,6 +58,31 @@ module ::SoraeManager
       ledger[v.id]
     end
 
+    # Stable recorded visit identity; never attribute an old catch to the
+    # current occupant. Standalone visits count by local arrival day.
+    def session_ca(visit, seat, tournament_id = nil)
+      return nil unless visit && visit.status != "cancelled"
+      if tournament_id && defined?(::SoraeTournaments::Participation)
+        @participations ||= {}
+        unless @participations.key?(tournament_id)
+          t = ::SoraeTournaments::Tournament.find_by(id: tournament_id, pond_id: @p.pond_id, deleted_at: nil)
+          @participations[tournament_id] = t && ::SoraeTournaments::Participation.new(t)
+        end
+        participation = @participations[tournament_id]
+        key = "visit:#{visit.id}"
+        return participation.ca_label(key) if participation && participation.repeated?(seat) && participation.info(key)&.dig(:seat) == seat
+        return nil
+      end
+      return nil unless visit.seat == seat && visit.initial_seat == seat
+      day = visit.started_at.in_time_zone("Asia/Ho_Chi_Minh").to_date
+      @standalone_ca ||= {}
+      key = [seat, day]
+      ids = @standalone_ca[key] ||= @p.visits.where(seat: seat, initial_seat: seat, started_at: range(day))
+        .where.not(status: "cancelled").order(created_at: :asc, id: :asc).pluck(:id)
+      index = ids.index(visit.id)
+      ids.size > 1 && index ? "Ca #{index + 1}" : nil
+    end
+
     def visit_row(v, line_rows: true)
       lines = v.lines.to_a
       catches = v.catches.to_a.reject { |r| r.live_weighing_id.present? }

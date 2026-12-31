@@ -125,12 +125,14 @@ module ::SoraeManager
       programs = live_ready ? ::SoraeTournaments::Tournament.where(pond_id:@p.pond_id,deleted_at:nil,id:rows.map { |r| r["tournament_id"] }.compact).pluck(:id,:public_slug,:title).to_h { |id,slug,title| [id,{slug:slug,title:title}] } : {}
       # SQL timestamps are UTC in Discourse; serialize explicitly rather than
       # relying on the driver's timestamp-without-timezone representation.
+      presenter = Presenter.new(@p)
+      visits = @p.visits.where(id: rows.map { |r| r["visit_id"] }.compact).index_by(&:id)
       result = rows.map do |r|
         live = r["source"]=="live"
         id = r["record_id"].to_i
         upload = uploads[r["photo_upload_id"]]
         time = r["event_at"]
-        { id:live ? "live:#{id}" : id, source:r["source"], visit_id:r["visit_id"], seat:r["seat"], guest:r["guest"],
+        { id:live ? "live:#{id}" : id, source:r["source"], visit_id:r["visit_id"], seat:r["seat"], guest:r["guest"], session_ca:presenter.session_ca(visits[r["visit_id"]],r["seat"],r["tournament_id"]),
           fish_type_id:r["fish_type_id"], note:r["note"], editable:!live && !linked.include?(r["visit_id"]),
           image_ids:photos[live ? shadows[id] : id].uniq.last(6), photo_url:(Discourse.store.cdn_url(upload.url) if upload && !upload.secure?),
           species:r["species"], quantity:r["quantity"], grams:r["grams"], outcome:r["outcome"],

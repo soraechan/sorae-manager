@@ -205,7 +205,11 @@ module ::SoraeManager
           raise RuleError, "Khoảng ngày không hợp lệ."
         end
         page = params[:page].to_i.clamp(1,100_000)
-        render json: {visits:scope.order(started_at: :desc,id: :desc).offset((page-1)*20).limit(20).map { |v| Presenter.new(p).visit_row(v,line_rows:false) },total:scope.count,page:page}
+        presenter = Presenter.new(p)
+        render json: {visits:scope.order(started_at: :desc,id: :desc).offset((page-1)*20).limit(20).map { |v|
+          row = presenter.visit_row(v,line_rows:false)
+          row.merge(session_ca: presenter.session_ca(v,n,row[:tournament_id]))
+        },total:scope.count,page:page}
       end
     end
 
