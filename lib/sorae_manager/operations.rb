@@ -17,6 +17,7 @@ module ::SoraeManager
   class Operations
     include BusinessOperations
     include ExtensionOperations
+    MIXED_COMPETITION_BATCH = true
     MAX_MONEY = 100_000_000
     ACTIONS = %w[configure save_category save_product save_plan save_customer
       book move_booking cancel_booking receive receive_competition_batch extend edit_session edit_guest add_service add_services void_line move record_catch edit_catch void_catch
@@ -318,16 +319,26 @@ module ::SoraeManager
       raise Discourse::InvalidAccess unless ModulePolicy.owner?(@p, @actor)
       check!(TournamentBridge.supported? && ModulePolicy.on?(@p, "live"), "Liên kết giải chưa bật.")
       event = TournamentBridge.event_scope(@p).find(optional_id("tournament_id"))
-      plan = item(@p.plans.where(active: true), "plan_id")
-      ids = @data["entry_ids"]
+      specs = @data["entries"]
+      if specs
+        check!(specs.is_a?(Array) && specs.size.between?(1,25) && specs.all? { |r| r.is_a?(Hash) && r["id"].is_a?(Integer) && r["id"].positive? && r["plan_id"].is_a?(Integer) && r["plan_id"].positive? && (r["name"].nil? || r["name"].is_a?(String) && r["name"].length <= 120) && r["started_at"].is_a?(String) }, "Chọn tối đa 25 suất, gói ca và giờ vào hợp lệ.")
+        ids = specs.map { |r| r["id"] }
+      else
+        plan = item(@p.plans.where(active: true), "plan_id")
+        ids = @data["entry_ids"]
+      end
       check!(ids.is_a?(Array) && ids.size.between?(1, 25) && ids.all? { |id| id.is_a?(Integer) && id.positive? } && ids.uniq == ids, "Chọn tối đa 25 suất khác nhau.")
       event.with_lock do
         check!(event.deleted_at.nil? && event.manager_managed? && event.live? && event.competition? && event.respond_to?(:entries) && %w[open running].include?(event.status), "Giải không cho nhận ô.")
-        entries = event.entries.where(id: ids, attendance: "arrived", received_at: nil).where.not(seat: nil).order(:seat).to_a
+        entries = event.entries.where(id: ids, received_at: nil).where.not(seat: nil).order(:seat).to_a
         check!(entries.size == ids.size, "Danh sách vừa thay đổi. Tải lại rồi kiểm tra.")
         results = entries.map do |entry|
-          Operations.new(@p, @actor, { "seat" => entry.seat, "plan_id" => plan.id, "tournament_id" => event.id,
-            "guest_name" => entry.name, "guest_phone" => entry.phone.to_s, "fee_mode" => "preset", "paid_now" => false }).execute!("receive")
+          spec = specs&.find { |r| r["id"] == entry.id }
+          selected_plan = spec ? @p.plans.where(active: true).find(spec["plan_id"]) : plan
+          payload = { "seat" => entry.seat, "plan_id" => selected_plan.id, "tournament_id" => event.id,
+            "guest_name" => spec&.dig("name").to_s.strip.presence || entry.name, "guest_phone" => entry.phone.to_s, "fee_mode" => "preset", "paid_now" => false }
+          payload["started_at"] = spec["started_at"] if spec
+          Operations.new(@p, @actor, payload).execute!("receive")
         end
         { tournament_id: event.id, entry_ids: ids, visits: results }
       end

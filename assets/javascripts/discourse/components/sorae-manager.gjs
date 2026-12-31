@@ -1089,6 +1089,27 @@ export default class SoraeManager extends Component {
   get liveVisible(){return this.filteredLive.slice((this.livePage-1)*10,this.livePage*10);}
   get livePrev(){return this.livePage>1;}
   get liveNext(){return this.livePage<this.livePageCount;}
+  @tracked liveTrash=null;
+  @tracked liveTrashPond="";
+  get showLiveTrash(){return this.liveTrashPond===this.pondId&&this.liveTrash!==null;}
+  @action async loadLiveTrash(page=1){
+    if(this.locked||!this.isOwner)return;
+    const pond=this.pondId;this.busy=true;
+    try{const r=await ajax("/giai-dau.json",{data:{manager_pond_id:pond,trash:"true",page:typeof page==="number"?page:1}});if(this.pondId===pond){this.liveTrash=r;this.liveTrashPond=pond;}}catch(e){this.setError(e);}finally{this.busy=false;}
+  }
+  @action closeLiveTrash(){this.liveTrash=null;this.liveTrashPond="";}
+  @action async deleteLive(t){
+    if(this.locked||!this.isOwner||!window.confirm("Chuyển giải “"+t.title+"” vào thùng rác? Có thể khôi phục trong 15 ngày. Sau đó tự xóa vĩnh viễn. Dữ liệu thu chi được giữ lại."))return;
+    const pond=this.pondId;this.busy=true;
+    try{await ajax("/giai-dau/"+t.id+".json",{type:"DELETE",data:{confirm:"true",manager_pond_id:pond}});if(this.pondId===pond){this.update(await ajax(this.path+".json"));this.notice="Đã chuyển giải vào thùng rác 15 ngày.";this.liveTrash=null;}}catch(e){this.setError(e);}finally{this.busy=false;}
+  }
+  @action async restoreLive(t){
+    if(this.locked||!this.isOwner||!window.confirm("Khôi phục giải “"+t.title+"”?"))return;
+    const pond=this.pondId;this.busy=true;
+    try{await ajax("/giai-dau/"+t.id+"/restore.json",{type:"POST",data:{manager_pond_id:pond}});if(this.pondId===pond){this.update(await ajax(this.path+".json"));this.liveTrash=await ajax("/giai-dau.json",{data:{manager_pond_id:pond,trash:"true",page:1}});this.liveTrashPond=pond;this.notice="Đã khôi phục giải đấu.";}}catch(e){this.setError(e);}finally{this.busy=false;}
+  }
+  get trashPrevious(){return Math.max(1,(this.liveTrash?.page||1)-1);}
+  get trashNext(){return (this.liveTrash?.page||1)+1;}
   @action async copyLive(t){try{await navigator.clipboard.writeText(new URL("/giai-dau/"+encodeURIComponent(t.public_slug),window.location.origin).href);this.notice="Đã sao chép đường dẫn giải.";}catch(e){this.setError(e);}}
   get liveEvents(){return (this.data?.live_events||[]).map(t=>({...t,path:this.integrationReady?this.managerEventsPath+"&id="+t.id:"/giai-dau/"+encodeURIComponent(t.public_slug)+"?manage=true",financePath:BASE+"?pond_id="+encodeURIComponent(this.pondId)+"&tab=finance&program_id="+t.id,time:stamp(t.actual_started_at||t.starts_at),startLabel:t.actual_started_at?"Đã bắt đầu":"Bắt đầu dự kiến",endTime:stamp(t.stopped_at||t.ends_at),endLabel:t.stopped_at?"Đã kết thúc":"Kết thúc dự kiến",occupiedProgress:Math.max(0,Math.min(Number(t.capacity)||1,Number(t.booked_count)||0)),pondName:this.data?.pond?.name,logoUrl:this.data?.pond?.logo_url,stateLabel:({open:"Đang nhận đặt ô",closed:"Đã chốt",running:"Đang thi đấu",settling:"Chờ tổng kết",finished:"Đã kết thúc",cancelled:"Đã hủy"})[t.status]}));}
   get csvPath(){return this.path+"/report.csv?day="+encodeURIComponent(this.report?.summary.date||this.day);}
@@ -2010,7 +2031,7 @@ export default class SoraeManager extends Component {
             </section>
             {{/if}}
           {{else}}
-            <section class="sm-panel sm-live-v045 sm-live-events"><h2>Giải đấu & sự kiện cùng hồ</h2><p>Tạo và điều hành chương trình của hồ. Khách truy cập đường dẫn công khai chỉ xem kết quả. Dữ liệu thanh toán và khách quen không công khai.</p>
+            <section class="sm-panel sm-live-v045 sm-live-events"><h2>Giải đấu & sự kiện cùng hồ</h2>{{#if this.isOwner}}<div class="sm-toolbar"><button class="btn" type="button" disabled={{this.locked}} {{on "click" (fn this.loadLiveTrash 1)}}>🗑 Thùng rác (15 ngày)</button></div>{{#if this.showLiveTrash}}<section class="sm-panel"><div class="sm-title"><h3>Giải đấu đã xóa</h3><button class="btn" type="button" {{on "click" this.closeLiveTrash}}>Đóng</button></div>{{#each this.liveTrash.items key="id" as |t|}}<div class="sm-row"><div><strong>{{t.title}}</strong><small>Đã xóa: {{t.deleted_label}} · Còn {{t.trash_days_left}} ngày · Hạn {{t.purge_label}}</small></div><button type="button" class="btn sm-btn-green" disabled={{this.locked}} {{on "click" (fn this.restoreLive t)}}>Khôi phục</button></div>{{else}}<p>Thùng rác trống.</p>{{/each}}<div class="sm-toolbar"><button class="btn" type="button" {{on "click" (fn this.loadLiveTrash this.trashPrevious)}}>Trước</button><span>Trang {{this.liveTrash.page}}</span>{{#if this.liveTrash.has_more}}<button class="btn" type="button" {{on "click" (fn this.loadLiveTrash this.trashNext)}}>Sau</button>{{/if}}</div></section>{{/if}}{{/if}}<p>Tạo và điều hành chương trình của hồ. Khách truy cập đường dẫn công khai chỉ xem kết quả. Dữ liệu thanh toán và khách quen không công khai.</p>
               <div class="sm-toolbar sm-event-filters"><input placeholder="Tìm giải đấu" value={{this.liveQuery}} {{on "input" (fn this.filterLive "liveQuery")}} /><select aria-label="Trạng thái" {{on "change" (fn this.filterLive "liveStatus")}}><option value="">Tất cả</option><option value="open">Mở</option><option value="closed">Đã chốt</option><option value="running">Đang chạy</option><option value="settling">Chờ tổng kết</option><option value="finished">Kết thúc</option><option value="cancelled">Đã hủy</option></select><select aria-label="Thứ tự" {{on "change" (fn this.filterLive "liveSort")}}><option value="new">Mới nhất</option><option value="old">Cũ nhất</option></select></div>
               {{#each this.liveVisible key="id" as |t|}}<article class="sm-config-group sm-event-card" data-state={{t.status}}>
                 <div class="sm-event-logo">{{#if t.logoUrl}}<img src={{t.logoUrl}} alt="Logo hồ câu" loading="lazy" />{{else}}<span aria-hidden="true">🏆</span>{{/if}}</div>
@@ -2018,7 +2039,7 @@ export default class SoraeManager extends Component {
                   <div class="sm-event-times"><span>◷ {{t.startLabel}} <strong>{{t.time}}</strong></span><span>◷ {{t.endLabel}} <strong>{{t.endTime}}</strong></span></div>
                   <div class="sm-event-progress"><span>Ô đã đặt <b>{{t.booked_count}} / {{t.capacity}}</b></span><progress aria-label="Số ô đã đặt" value={{t.occupiedProgress}} max={{t.capacity}}></progress></div>
                 </div>
-                <div class="sm-toolbar sm-event-actions"><button type="button" class="btn sm-btn-gray" {{on "click" (fn this.copyLive t)}}>🔗 Sao chép link</button><a class="btn sm-btn-amber" href={{t.financePath}}>▣ Thu chi</a><a class="btn sm-btn-blue" href={{t.path}}>⚙ Điều hành</a></div>
+                <div class="sm-toolbar sm-event-actions"><button type="button" class="btn sm-btn-gray" {{on "click" (fn this.copyLive t)}}>🔗 Sao chép link</button><a class="btn sm-btn-amber" href={{t.financePath}}>▣ Thu chi</a><a class="btn sm-btn-blue" href={{t.path}}>⚙ Điều hành</a>{{#if this.isOwner}}<button type="button" class="btn sm-btn-red" disabled={{this.locked}} {{on "click" (fn this.deleteLive t)}}>🗑 Xóa giải đấu</button>{{/if}}</div>
               </article>{{else}}<p>Không có chương trình phù hợp.</p>{{/each}}<div class="sm-pager">{{#if this.livePrev}}<button type="button" class="btn" {{on "click" (fn this.pageLive -1)}}>Trước</button>{{/if}}<span>Trang {{this.livePage}} / {{this.livePageCount}}</span>{{#if this.liveNext}}<button type="button" class="btn" {{on "click" (fn this.pageLive 1)}}>Sau</button>{{/if}}</div>{{#if this.integrationReady}}<a class="btn btn-primary" href={{this.managerEventsPath}}>+ Tạo / điều hành giải đấu</a>{{else}}<p>Cập nhật SORAE TRỰC TIẾP v0.1.27 để tạo giải trong Manager.</p>{{/if}}
             </section>
           {{/if}}

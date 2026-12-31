@@ -8,7 +8,10 @@ module ::SoraeManager
     LIMIT = 100
     def initialize(profile, tournament_id: nil, period: nil, actor: nil)
       @p = profile
-      @t = TournamentBridge.event_scope(profile).find(tournament_id) if tournament_id
+      if tournament_id
+        @t = TournamentBridge.event_scope(profile).find_by(id: tournament_id) ||
+          ArchivedProgram.find_by!(profile_id: profile.id, tournament_id: tournament_id).finance_event
+      end
       @period = period
       @actor = actor
     end
