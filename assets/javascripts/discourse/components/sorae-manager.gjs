@@ -527,6 +527,7 @@ export default class SoraeManager extends Component {
     const t=this.embeddedEvent,n=Number(seat);
     if(!t)return "Không tìm thấy giải đang điều hành. Tải lại trang giải.";
     if(!Number.isInteger(n)||n<1||n>Number(this.profile.seat_count)||n>Number(t.capacity))return "Ô này không có trong cả sơ đồ hồ và giải đấu. Kiểm tra số ô.";
+    if((t.excluded_seats||[]).map(Number).includes(n))return "Ô này không tham gia giải. Nhận ô độc lập ở sơ đồ hồ nếu cần.";
     if(!this.eventOpen(t))return "Giải đã hết giờ hoặc chưa mở nhận ô. Kiểm tra trạng thái và giờ kết thúc giải.";
     if(booking?.tournament_id&&String(booking.tournament_id)!==String(t.id))return "Ô đặt trước thuộc giải khác. Nhận khách trong đúng chương trình.";
     return "";
@@ -1023,7 +1024,7 @@ export default class SoraeManager extends Component {
   get integrationReady(){return this.data?.integration_available;}
   get eventChoices(){
     if(this.embedded)return this.receiveHere?[choice(this.embeddedEvent.id,this.embeddedEvent.title)]:[];
-    return (this.data?.live_events||[]).filter(t=>Number(t.capacity)>=this.selected&&!(t.excluded_seats||[]).includes(this.selected)&&this.eventOpen(t)).map(t=>choice(t.id,t.title));
+    return (this.data?.live_events||[]).filter(t=>Number(t.capacity)>=this.selected&&!(t.excluded_seats||[]).map(Number).includes(Number(this.selected))&&this.eventOpen(t)).map(t=>choice(t.id,t.title));
   }
   get bookingEvents(){return [choice("","Không liên kết giải"),...this.eventChoices.filter(o=>this.embedded?this.embeddedEvent?.mode==="live":this.data.live_events.some(t=>String(t.id)===o.value&&t.mode==="live"))];}
   get receiveEvents(){return [choice("","Không liên kết giải"),...this.eventChoices];}
