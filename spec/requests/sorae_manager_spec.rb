@@ -291,9 +291,12 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     shadow.destroy!
     get "#{base}/ponds/#{pond.id}.json"
     expect(response.parsed_body["visits"].first["fish_count"]).to eq(1)
+    expect(response.parsed_body["visits"].first["session_ca"]).to eq("Ca 1")
     get "/giai-dau/#{t.id}.json"
     expect(response.parsed_body["can_manage"]).to eq(false)
     expect(response.parsed_body["seats"].first["public_angler"]).to eq("Khách riêng")
+    expect(response.parsed_body["seats"].first["session_ca"]).to eq("Ca 1")
+    expect(response.parsed_body["history"].first["session_ca"]).to eq("Ca 1")
     expect(response.body).not_to include("0912345678", "guest_phone", "paid_amount", "manager_visit_id")
     success(p, "edit_guest", {visit_id:v.id, guest_name:"Anh Cường", guest_phone:"0912345678"})
     get "/giai-dau/#{t.id}.json"
@@ -339,6 +342,7 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
     expect(t.weighings.where(manager_visit_id:replacement.id).count).to eq(1)
     get "/giai-dau/#{t.id}.json"
     expect(response.parsed_body["seats"].first["public_angler"]).to eq("Khách mới")
+    expect(response.parsed_body["seats"].first["session_ca"]).to eq("Ca 2")
     expect(response.parsed_body["history"].map { |r| r["public_angler"] }).to contain_exactly("Anh Cường", "Khách mới")
     expect(response.parsed_body["history"].all? { |r| r["session_label"].present? }).to eq(true)
     visits_by_name = response.parsed_body["history"].index_by { |r| r["public_angler"] }
@@ -347,6 +351,7 @@ RSpec.describe SoraeManager::ManagerController, type: :request do
 
     kept = response.parsed_body["awards"].find { |a| a["key"] == "biggest" }
     expect(kept["confirmed"]).to eq(true)
+    expect(kept["result"]["session_ca"]).to eq("Ca 1")
     expect(kept["result"]).to include("weight_grams"=>3000,"public_angler"=>"Anh Cường")
     expect(kept["result"]["session_label"]).to start_with("Ca 1 · Vào")
     expect(response.parsed_body["ranking"].map { |r| r["weight_grams"] }).to eq([5000,3000])

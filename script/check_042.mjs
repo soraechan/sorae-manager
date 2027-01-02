@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import {money,localDate,stamp,clock,duration,seatRows,activeCatalog,formField as field,makeRequest} from "../assets/javascripts/discourse/lib/manager-format.js";
+import {billingAmount,billingTotal,billingMoney,money,localDate,stamp,clock,duration,seatRows,activeCatalog,formField as field,makeRequest} from "../assets/javascripts/discourse/lib/manager-format.js";
 const source=fs.readFileSync(new URL("../assets/javascripts/discourse/components/sorae-manager.gjs",import.meta.url),"utf8");
 const js=source.replace(/^import .*;\s*$/gm,"").replace(/<template>[\s\S]*<\/template>/,"").replace(/@(tracked|action)\s+/g,"").replace("export default class","return class");
 class Component{constructor(args){this.args=args;}willDestroy(){}}
 const ajaxCalls=[];
 const ajax=async (url,opts)=>{ajaxCalls.push([url,opts]);return {revision:7,active_due:340000,debt:280000,manual_debt:5000,total:4,page:1,rows:rows};};
-const Manager=new Function("Component","money","localDate","stamp","clock","duration","seatRows","activeCatalog","field","makeRequest","ajax",js)(Component,money,localDate,stamp,clock,duration,seatRows,activeCatalog,field,makeRequest,ajax);
+const Manager=new Function("Component","billingAmount","billingTotal","billingMoney","money","localDate","stamp","clock","duration","seatRows","activeCatalog","field","makeRequest","ajax",js)(Component,billingAmount,billingTotal,billingMoney,money,localDate,stamp,clock,duration,seatRows,activeCatalog,field,makeRequest,ajax);
 globalThis.window={confirm:()=>true,matchMedia:()=>({matches:false})};globalThis.requestAnimationFrame=()=>0;
 globalThis.document={hidden:false};
 const rows=[

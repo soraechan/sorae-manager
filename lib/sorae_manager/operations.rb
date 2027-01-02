@@ -849,8 +849,13 @@ module ::SoraeManager
             check!(category == "rung" && reward && reward["delivered"] && !reward["cancelled"], "Rung đột xuất chưa trao hoặc không tồn tại.")
             if v
               links = TournamentVisit.where(tournament_id: t.id,seat: reward["seat"].to_i)
-              stamp = Time.iso8601(reward["session_key"].to_s) rescue nil
-              check!(links.exists?(visit_id: v.id) && (stamp ? stamp.to_i == v.started_at.to_i : links.count == 1), "Rung thuộc lượt câu khác hoặc chưa xác định được lượt nhận.")
+              identity = reward["session_key"]
+              if defined?(::SoraeTournaments::Participation) && ::SoraeTournaments::Participation.method_defined?(:gift_key)
+                identity = ::SoraeTournaments::Participation.new(t).gift_key(reward)
+              end
+              stamp = Time.iso8601(identity.to_s) rescue nil
+              correct = identity.to_s.start_with?("visit:") ? identity == "visit:#{v.id}" : stamp && stamp.to_i == v.started_at.to_i && links.count == 1
+              check!(links.exists?(visit_id: v.id) && correct, "Rung thuộc lượt câu khác hoặc chưa xác định được lượt nhận.")
             end
           else
             match = /\Agift:(\d+):(\d+)\z/.match(reference)

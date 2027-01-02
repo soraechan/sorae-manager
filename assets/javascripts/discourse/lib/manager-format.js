@@ -1,3 +1,18 @@
+// API money may be a JSON number or a decimal string. Missing/invalid values
+// are deliberately not presented as zero on the billing summary.
+export const billingAmount = (v) => {
+  if (typeof v !== "number" && (typeof v !== "string" || !/^[+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(v.trim()))) return null;
+  const n = Number(v);
+  return Number.isFinite(n) && Math.abs(n) <= Number.MAX_SAFE_INTEGER ? n : null;
+};
+export const billingTotal = (a, b) => {
+  const x = billingAmount(a), y = billingAmount(b);
+  return x === null || y === null ? null : billingAmount(x + y);
+};
+export const billingMoney = (v) => {
+  const n = billingAmount(v);
+  return n === null ? "Chưa xác định" : money(n);
+};
 export const money = (v) => Number(v || 0).toLocaleString("en-US", { maximumFractionDigits: 0 }) + "đ";
 export const localDate = (date = new Date()) => {
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Ho_Chi_Minh",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(date).map(p=>[p.type,p.value]));

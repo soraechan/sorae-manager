@@ -1141,3 +1141,10 @@
 .sm432-rank-min {--sm-rank-bg:#493a60;--sm-rank-fg:#d1b5ff}
 .sm432-rank-gift {--sm-rank-bg:#56344c;--sm-rank-fg:#f0a7d1}
 .sm430-picker .sm-seat.sm432-selected-match {background:#80601e!important;color:#fff!important;border-color:#e6bd63!important}
+
+/* 0.4.33 — compact seat status chips */
+.sm-shell .sm0428-seat-tabs.sm431-status {display:flex;flex-wrap:wrap;gap:4px}
+.sm-shell .sm0428-seat-tabs.sm431-status button {display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:36px;min-width:0;padding:.25rem .4rem;font-size:12px;white-space:nowrap;border-radius:6px}
+.sm-shell .sm0428-seat-tabs.sm431-status button strong {font-size:13px;font-variant-numeric:tabular-nums}
+.sm-shell .sm0428-seat-tabs.sm431-status strong[data-zero="true"] {opacity:.65}
+.sm-shell .sm0428-seat-tabs.sm431-status button[aria-pressed="true"] {outline:2px solid var(--tertiary);outline-offset:0}
