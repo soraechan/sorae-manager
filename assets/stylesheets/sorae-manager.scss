@@ -1032,3 +1032,35 @@
 }
 
 .sm-shell .sm481-plan-group .sm0491-plan-group-actions .sm0411-menu > div {inset-inline-start:0;inset-inline-end:auto;max-width:min(10.5rem,calc(100vw - 9.5rem));}
+
+/* 0.4.28 — daily operations, compact filterable grid and mobile seat drawer */
+.sm-shell:not(.sm-embedded) {
+  .sm-header-v046.sm-header-v0417 {position:relative;top:auto;z-index:2}
+  .sm0428-close-day {display:flex;justify-content:flex-end;margin:.45rem 0}
+  .sm0428-seat-tabs {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:.3rem;margin:.5rem 0}
+  .sm0428-seat-tabs button {display:grid;gap:.1rem;min-height:50px;min-width:0;padding:.25rem .15rem;border:1px solid var(--primary-low);border-radius:.45rem;cursor:pointer}
+  .sm0428-seat-tabs button[aria-pressed="true"] {outline:2px solid var(--tertiary);outline-offset:1px}
+  .sm0428-seat-tabs small {font-size:.76rem;overflow-wrap:anywhere}
+  .sm0428-seat-tabs strong {font-size:1.1rem;font-variant-numeric:tabular-nums}
+  .sm0428-seat-tools {display:flex;flex-wrap:wrap;align-items:center;gap:.35rem;margin:.65rem 0}
+  .sm0428-seat-tools form {display:flex;gap:.3rem;flex:1 1 115px;min-width:0}
+  .sm0428-seat-tools form input {width:100%;min-width:0}
+  .sm0428-seat-tools select {width:auto;max-width:100%}
+  .sm0428-seats {grid-template-columns:repeat(auto-fill,minmax(42px,1fr));gap:.28rem}
+  .sm0428-seats .sm-seat {min-height:42px;padding:.2rem .1rem}
+  .sm0428-seats .sm-seat strong {white-space:nowrap;overflow-wrap:normal;word-break:normal;font-variant-numeric:tabular-nums}
+  .sm0428-seats .sm-seat small {font-size:.65rem;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+  .sm0428-empty {grid-column:1/-1}
+  .sm0428-drawer-close,.sm0428-drawer-shade {display:none}
+  @media(min-width:761px) {
+    .sm-workspace>.sm-seat-detail {position:sticky;top:calc(var(--header-offset,60px) + 8px);max-height:calc(100vh - var(--header-offset,60px) - 24px);overflow:auto}
+  }
+  @media(max-width:760px) {
+    .sm0428-seat-tabs {grid-template-columns:repeat(3,minmax(0,1fr))}
+    .sm0428-seats {grid-template-columns:repeat(6,minmax(0,1fr))}
+    .sm-workspace>.sm-seat-detail[data-mobile-open="false"] {display:none}
+    .sm0428-drawer-shade {display:block;position:fixed;inset:0;background:#0008;z-index:1000;border:0}
+    .sm-workspace>.sm-seat-detail[data-mobile-open="true"] {position:fixed;left:0;right:0;bottom:0;z-index:1001;max-height:85dvh;overflow:auto;overscroll-behavior:contain;margin:0;border-radius:14px 14px 0 0;padding-bottom:calc(.75rem + env(safe-area-inset-bottom))}
+    .sm0428-drawer-close {display:inline-flex}
+  }
+}

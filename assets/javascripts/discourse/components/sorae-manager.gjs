@@ -377,6 +377,19 @@ export default class SoraeManager extends Component {
   @tracked pondId="";
   @tracked tab="seats";
   @tracked selected=1;
+  @tracked seatFilter="all"; @tracked seatGroup="all"; @tracked seatSearch=""; @tracked mobileSeatOpen=false;
+  get seatStateTabs(){const rows=this.seats;return [["all","Tất cả","free"],["fishing","Đang câu","occupied"],["ending","Sắp hết","ending"],["late","Quá giờ","late"],["reserved","Đặt trước","reserved"],["free","Ô trống","free"]].map(([key,label,tone])=>({key,label,tone:"sm-"+tone,count:rows.filter(r=>key==="all"||key==="fishing"&&Boolean(r.visit)||r.state===key).length,active:this.seatFilter===key}));}
+  get seatGroups(){return [{key:"all",label:"Tất cả ô",active:this.seatGroup==="all"},...Array.from({length:Math.ceil((this.profile?.seat_count||0)/40)},(_,i)=>({key:String(i),label:(i*40+1)+"–"+Math.min((i+1)*40,this.profile.seat_count),active:this.seatGroup===String(i)}))];}
+  get filteredSeatRows(){return this.seats.filter(s=>(this.seatFilter==="all"||this.seatFilter==="fishing"&&s.visit||s.state===this.seatFilter)&&(this.seatGroup==="all"||Math.floor((s.number-1)/40)===Number(this.seatGroup))).map(s=>({...s,time:s.state==="occupied"&&s.visit?localTime(s.visit.ends_at).slice(11,16):s.time}));}
+  get seatSearchValid(){const n=Number(this.seatSearch);return Number.isInteger(n)&&n>=1&&n<=this.profile?.seat_count;}
+  get mobileSeatVisible(){return this.mobileSeatOpen&&!this.form&&!this.embedded&&!this.limitedStaff;}
+  @action setSeatFilter(key){this.seatFilter=key;this.seatGroup="all";}
+  @action setSeatGroup(e){this.seatGroup=e.target.value;}
+  @action setSeatSearch(e){this.seatSearch=e.target.value;}
+  @action findSeat(e){e?.preventDefault();if(!this.seatSearchValid||this.locked)return;this.seatFilter="all";if(this.seatGroup!=="all")this.seatGroup=String(Math.floor((Number(this.seatSearch)-1)/40));this.selectSeat(Number(this.seatSearch));}
+  @action closeMobileSeat(){if(this.locked)return;this.mobileSeatOpen=false;}
+  @action seatDrawerKey(e){if(e.key==="Escape"&&this.mobileSeatVisible){e.preventDefault();this.closeMobileSeat();}}
+
   @tracked giftConsoleEvent=null;
   @tracked giftConsoleVisit=null;
   get giftConsoleComponent(){return this.isOwner&&!this.archived?globalThis[Symbol.for("vn.sorae.component.sorae-gifts-shared")]:null;}
@@ -645,7 +658,7 @@ export default class SoraeManager extends Component {
     const preselected=explicit&&this.ponds.some(p=>String(p.id)===explicit)?explicit:valid(this.defaultPond)?this.defaultPond:valid(recent)?recent:active.length===1?String(active[0].id):null;
     if(this.ponds.some(p=>String(p.id)===preselected)){
       this.pondId=preselected;
-      this.selected=Math.max(1,Number(params.get("seat"))||1);
+      this.selected=Math.max(1,Number(params.get("seat"))||1);this.mobileSeatOpen=params.has("seat");
       this.programId=/^\d+$/.test(params.get("program_id")||"")?params.get("program_id"):"";
       if(tabs.some(([id])=>id===params.get("tab")))this.tab=params.get("tab");
       this.busy=true;
@@ -1276,7 +1289,7 @@ export default class SoraeManager extends Component {
   @action async choosePond(e){
     if(this.locked)return;
     if(this.form&&!window.confirm("Bỏ nội dung đang nhập?")){e.target.value=this.pondId;return;}
-    this.reset();this.resetFishLog();this.lastSyncedAt=0;this.syncFailed=false;this.resetInv();this.clearBillBoard();this.fishHistoryData=null;this.business=null;this.busy=true;this.data=null;this.report=null;this.finance=null;this.programId="";this.financeFrom="";this.financeTo="";this.financeActor="";this.history=null;this.pondId=e.target.value;this.headerMenu=false;this.overviewOverride=null;if(!this.pondId)this.rememberPond(null);this.tab="seats";this.selected=1;
+    this.reset();this.resetFishLog();this.lastSyncedAt=0;this.syncFailed=false;this.resetInv();this.clearBillBoard();this.fishHistoryData=null;this.business=null;this.busy=true;this.data=null;this.report=null;this.finance=null;this.programId="";this.financeFrom="";this.financeTo="";this.financeActor="";this.history=null;this.pondId=e.target.value;this.headerMenu=false;this.overviewOverride=null;if(!this.pondId)this.rememberPond(null);this.tab="seats";this.selected=1;this.seatFilter="all";this.seatGroup="all";this.seatSearch="";this.mobileSeatOpen=false;
     try{if(this.pondId)this.update(await ajax(this.path+".json"));}catch(e2){this.syncFailed=true;this.setError(e2);}finally{this.busy=false;}
   }
   @action async activate(){
@@ -1294,14 +1307,15 @@ export default class SoraeManager extends Component {
     if(this.locked)return;
     if(!this.nav.some(r=>r.value===tab)){this.error="Phân hệ đã tắt.";return;}
     if(this.form&&!window.confirm("Bỏ nội dung đang nhập?"))return;
-    this.reset();this.tab=tab;this.overviewOverride=null;this.history=null;if(tab==="seats")void this.syncBillBoard();else this.clearBillBoard();
+    this.reset();this.tab=tab;this.mobileSeatOpen=false;this.overviewOverride=null;this.history=null;if(tab==="seats")void this.syncBillBoard();else this.clearBillBoard();
     if(tab==="reports"||tab==="finance"){this.busy=true;try{if(tab==="reports")await this.fetchReport();else await this.fetchFinance();}catch(e){this.setError(e);}finally{this.busy=false;}}
   }
   @action selectSeat(n){
     if(this.locked)return;
     if(this.form&&!window.confirm("Bỏ nội dung đang nhập?"))return;
     this.reset();this.historyOpen=false;this.liveHistory=[];this.selected=n;
-    if(window.matchMedia("(max-width: 760px)").matches) requestAnimationFrame(()=>document.querySelector(".sm-seat-detail")?.scrollIntoView({block:"nearest",behavior:"smooth"}));
+    if(!this.embedded&&!this.limitedStaff){this.mobileSeatOpen=true;if(window.matchMedia("(max-width: 760px)").matches)requestAnimationFrame(()=>document.querySelector(".sm0428-drawer-close")?.focus());}
+    else if(window.matchMedia("(max-width: 760px)").matches) requestAnimationFrame(()=>document.querySelector(".sm-seat-detail")?.scrollIntoView({block:"nearest",behavior:"smooth"}));
   }
   @action async openHistory(id, page=1){
     if(this.locked)return;
@@ -1691,7 +1705,7 @@ export default class SoraeManager extends Component {
             <div class="sm-tone-blue"><span>Đang câu</span><strong>{{this.occupied}} / {{this.profile.seat_count}}</strong></div>
             <div class="sm-tone-amber"><span>Chưa thu</span><strong>{{this.unpaid}}</strong></div>
             <div class="sm-tone-amber"><span>Sắp / đã hết ca</span><strong>{{this.ending}} ô</strong></div>
-          </div>{{#if this.overviewOpen}}{{#each this.dashboardGroups key="id" as |g|}}<details open class="sm047-dashboard"><summary>{{g.label}}</summary><div class="sm-report-grid">{{#each g.rows key="label" as |r|}}<div class={{r.tone}}><span>{{r.icon}} {{r.label}}</span><strong>{{r.value}}</strong></div>{{/each}}</div></details>{{/each}}{{/if}}</div>
+          </div>{{#if this.showSeats}}{{#unless this.archived}}{{#if this.showCloseAdd}}<div class="sm0428-close-day"><button type="button" class="btn sm-btn-green" disabled={{this.locked}} {{on "click" (fn this.openForm "close_day" null)}}>▣ Chốt sổ cuối ngày</button></div>{{/if}}{{/unless}}{{/if}}{{#if this.overviewOpen}}{{#each this.dashboardGroups key="id" as |g|}}<details open class="sm047-dashboard"><summary>{{g.label}}</summary><div class="sm-report-grid">{{#each g.rows key="label" as |r|}}<div class={{r.tone}}><span>{{r.icon}} {{r.label}}</span><strong>{{r.value}}</strong></div>{{/each}}</div></details>{{/each}}{{/if}}</div>
           <nav class="sm-nav sm-nav-v045 sm-nav-v046" aria-label="Phân hệ">
             {{#each this.nav key="value" as |t|}}<button type="button" class="btn {{t.tone}} {{if t.active 'sm-active'}}" aria-pressed={{t.active}} disabled={{this.locked}} {{on "click" (fn this.changeTab t.value)}}><span aria-hidden="true">{{t.icon}}</span> {{t.label}}</button>{{/each}}
           </nav>
@@ -1701,14 +1715,14 @@ export default class SoraeManager extends Component {
           {{#if this.showSeats}}
             <div class="{{if this.embedded "sm-embedded-workspace" "sm-workspace"}}">
               {{#unless this.embedded}}<section class="sm-panel sm-grid-panel">
-                <div class="sm-title"><h2>▦ Sơ đồ ô câu</h2><span>{{this.bookingCount}} đặt trước</span></div>
-                {{#unless this.archived}}<div class="sm-toolbar">{{#if this.showBookingAdd}}<button type="button" class="btn btn-primary sm-btn-blue" disabled={{this.locked}} {{on "click" (fn this.openForm "book_calendar" null)}}>+ Đặt ô theo lịch</button>{{/if}}{{#if this.showBulkAdd}}<button type="button" class="btn sm-btn-red" disabled={{this.locked}} {{on "click" (fn this.openForm "batch_release" null)}}>Trả ô hàng loạt</button>{{/if}}{{#if this.showCloseAdd}}<button type="button" class="btn sm-btn-green" disabled={{this.locked}} {{on "click" (fn this.openForm "close_day" null)}}>Chốt sổ</button>{{/if}}</div>{{/unless}}
-                <div class="sm-legend"><span class="sm-free">Trống</span><span class="sm-occupied">Đang câu</span><span class="sm-ending">Sắp hết</span><span class="sm-late">Hết ca</span><span class="sm-reserved">Đặt trước</span></div>
-                <div class="sm-seats">
-                  {{#each this.seats key="number" as |s|}}
+                <div class="sm-title"><h2>▦ Sơ đồ {{this.profile.seat_count}} ô câu</h2>{{#unless this.archived}}{{#if this.showBookingAdd}}<button type="button" class="btn btn-primary sm-btn-blue" disabled={{this.locked}} {{on "click" (fn this.openForm "book_calendar" null)}}>+ Đặt ô theo lịch</button>{{/if}}{{/unless}}</div>
+                <div class="sm0428-seat-tabs">{{#each this.seatStateTabs key="key" as |t|}}<button type="button" class={{t.tone}} aria-pressed={{t.active}} disabled={{this.locked}} {{on "click" (fn this.setSeatFilter t.key)}}><small>{{t.label}}</small><strong>{{t.count}}</strong></button>{{/each}}</div>
+                <div class="sm0428-seat-tools"><form {{on "submit" this.findSeat}}><input type="number" min="1" max={{this.profile.seat_count}} value={{this.seatSearch}} placeholder="Tìm số ô" aria-label="Tìm số ô" {{on "input" this.setSeatSearch}} /><button type="submit" class="btn" disabled={{unless this.seatSearchValid true this.locked}}>Tìm</button></form><select aria-label="Nhóm ô" {{on "change" this.setSeatGroup}}>{{#each this.seatGroups key="key" as |g|}}<option value={{g.key}} selected={{g.active}}>{{g.label}}</option>{{/each}}</select>{{#unless this.archived}}{{#if this.showBulkAdd}}<button type="button" class="btn sm-btn-red" disabled={{this.locked}} {{on "click" (fn this.openForm "batch_release" null)}}>Trả ô hàng loạt</button>{{/if}}{{/unless}}</div>
+                <div class="sm-seats sm0428-seats">
+                  {{#each this.filteredSeatRows key="number" as |s|}}
                     <button class={{s.css}} type="button" title={{s.label}} aria-label={{s.label}} aria-pressed={{s.selected}} disabled={{this.locked}}
                       {{on "click" (fn this.selectSeat s.number)}}><strong>{{s.number}}</strong>{{#if s.time}}<small>{{s.time}}</small>{{/if}}</button>
-                  {{/each}}
+                  {{else}}<p class="sm0428-empty">Không có ô phù hợp.</p>{{/each}}
                 </div>
               {{#if this.showOverview}}<div class="sm-panel sm-fish-overview-v046 sm048-log"><h3><button class="btn sm-btn-teal sm-full" type="button" aria-expanded={{this.fishLogOpen}} {{on "click" this.showFishLog}}>🐟 Diễn biến cá hôm nay ({{this.fishLogCount}} con) {{if this.fishLogOpen "▴" "▾"}}</button></h3>{{#if this.fishLogOpen}}
                 <div class="sm0417-log-filters"><label>Ngày<input type="date" value={{this.fishLogDate}} {{on "change" (fn this.setFishLogFilter "fishLogDay")}} /></label><label>Số ô<input type="number" min="1" max="500" placeholder="Tất cả" value={{this.fishLogSeat}} {{on "change" (fn this.setFishLogFilter "fishLogSeat")}} /></label><label>Trọng lượng<select {{on "change" (fn this.setFishLogFilter "fishLogWeighed")}} value={{this.fishLogWeighed}}><option value="">Tất cả</option><option value="yes">Đã cân</option><option value="no">Chưa cân</option></select></label><button type="button" class="btn sm-btn-blue" {{on "click" this.resetFishLogFilters}}>↻ Hôm nay</button></div>
@@ -1722,8 +1736,9 @@ export default class SoraeManager extends Component {
               <details class="sm-calendar"><summary>▦ Lịch đặt ô ({{this.bookingCount}})</summary><label>Lọc theo ngày <input type="date" value={{this.bookingDay}} {{on "input" this.filterBooking}} /></label>{{#each this.calendarRows key="id" as |b|}}<div class="sm-row"><div><strong>Ô {{b.seat}} · {{b.guest_name}}</strong><small>{{b.when}} · {{b.guest_phone}} · Cọc {{b.depositLabel}}</small><small>{{b.note}}</small></div><button type="button" class="btn btn-primary" disabled={{if b.occupied true this.locked}} {{on "click" (fn this.calendarAction "receive" b)}}>Nhận ô</button><button type="button" class="btn sm-btn-blue" {{on "click" (fn this.calendarAction "move_booking" b)}}>Đổi</button><button type="button" class="btn sm-btn-red" {{on "click" (fn this.calendarAction "cancel_booking" b)}}>Hủy</button></div>{{else}}<p>Chưa có lịch đặt phù hợp.</p>{{/each}}</details>
               </section>
               {{/unless}}
-              <section class="sm-panel sm-seat-detail sm-operation-v046">
-                <div class="sm-title"><h2>▦ Ô {{this.selected}}</h2><span>{{this.current.label}}</span></div>
+              {{#unless this.embedded}}{{#if this.mobileSeatVisible}}<button class="sm0428-drawer-shade" type="button" aria-label="Đóng bảng ô" {{on "click" this.closeMobileSeat}}></button>{{/if}}{{/unless}}
+              <section class="sm-panel sm-seat-detail sm-operation-v046" data-mobile-open={{this.mobileSeatVisible}} {{on "keydown" this.seatDrawerKey}}>
+                <div class="sm-title"><h2>▦ Ô {{this.selected}}</h2><span>{{this.current.label}}</span>{{#unless this.embedded}}<button type="button" class="btn sm0428-drawer-close" aria-label="Đóng bảng ô" {{on "click" this.closeMobileSeat}}>×</button>{{/unless}}</div>
                 {{#if this.visit}}
                   {{#if this.competitionSummary}}<div class="sm-competition-summary"><strong>🏆 Thông tin thi đấu</strong>{{#if this.competitionSummary.countLabel}}<span>{{this.competitionSummary.countLabel}} trong giải</span>{{/if}}{{#each this.competitionSummary.fishSummary key="species" as |f|}}<small>{{f.species}} · {{f.label}}</small>{{/each}}{{#each this.competitionSummary.awardLabels key="key" as |a|}}<small class="sm-competition-award">🏆 {{a.title}} · {{a.status}}</small>{{/each}}</div>{{/if}}
                   {{#unless this.currentProgramVisit}}<div class="sm-alert">Lượt đang liên kết chương trình khác. Không ghi cá hoặc thay đổi liên kết tại đây.</div>{{/unless}}
