@@ -183,9 +183,13 @@ module ::SoraeManager
       plan = item(@p.plans.where(active:true),"plan_id")
       start = str("started_at",32,required:true)
       event_id = optional_id("tournament_id")
+      names = @data.fetch("guest_names", {})
+      check!(names.is_a?(Hash) && names.keys.all? { |key| seats.map(&:to_s).include?(key) } &&
+        names.values.all? { |name| name.is_a?(String) && name.length <= 120 }, "Tên cần thủ hoặc ô không hợp lệ.")
+      check!(!@data.key?("receive_mode") || @data["receive_mode"] == (event_id ? "competition" : "ordinary"), "Chế độ nhận ô không khớp giải đấu.")
       task = lambda do
         seats.sort.map do |n|
-          Operations.new(@p,@actor,{"seat"=>n,"plan_id"=>plan.id,"started_at"=>start,"tournament_id"=>event_id,"paid_now"=>false,"fee_mode"=>"base"}).execute!("receive")
+          Operations.new(@p,@actor,{"seat"=>n,"plan_id"=>plan.id,"started_at"=>start,"tournament_id"=>event_id,"guest_name"=>names[n.to_s],"paid_now"=>false,"fee_mode"=>"base"}).execute!("receive")
         end
       end
       results = if event_id
@@ -420,6 +424,7 @@ module ::SoraeManager
       now = Time.current
       start_at = @data["started_at"].present? ? local_time("started_at") : now
       event_id = optional_id("tournament_id") || booking&.tournament_id
+      check!(!@data.key?("receive_mode") || @data["receive_mode"] == (event_id ? "competition" : "ordinary"), "Chế độ nhận ô không khớp giải đấu.")
       if event_id
         last_release = TournamentVisit.where(tournament_id: event_id, seat: n, visit_id: @p.visits.select(:id)).maximum(:released_at)
         if last_release && start_at < last_release && start_at.to_i / 60 == last_release.to_i / 60
@@ -486,7 +491,7 @@ module ::SoraeManager
         collect!(visit, visit.balance)
       end
       booking&.update!(status: "checked_in", checked_in_visit_id: visit.id)
-      { visit_id: visit.id, seat: n, plan_id: plan.id, price: plan.price, prior_debt_received: old_debt, customer_id: c&.id, debt_allocations: old_debt_rows }
+      { visit_id: visit.id, seat: n, tournament_id: event_id, plan_id: plan.id, price: plan.price, prior_debt_received: old_debt, customer_id: c&.id, debt_allocations: old_debt_rows }
     end
 
     def extend

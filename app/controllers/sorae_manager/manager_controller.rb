@@ -110,7 +110,7 @@ module ::SoraeManager
       raise RuleError, "Ảnh đính kèm không hợp lệ." unless images.is_a?(Array) && images.length <= 3
       raise RuleError, "Thao tác không hỗ trợ ảnh." if images.any? && !%w[receive pay checkout batch_pay release release_unpaid batch_release book_calendar cancel_booking add_service add_services extend void_line add_income add_expense void_income void_expense customer_debt_pay customer_debt_adjust fish_document fish_settlement inventory_stock grant_visit_reward claim_reward settle_reward quick_reward close_day save_customer edit_catch record_catch managed_catch save_reward_rule].include?(operation)
       raise RuleError, "Chỉ một ảnh đại diện." if %w[save_customer save_reward_rule].include?(operation) && images.length>1
-      raise RuleError, "Dữ liệu quá lớn." if payload.to_json.bytesize>12_000
+      raise RuleError, "Dữ liệu quá lớn." if payload.to_json.bytesize > (operation == "receive_seats_batch" ? 300_000 : 12_000)
       revision = params[:revision].to_s
       raise RuleError, "Phiên bản dữ liệu không hợp lệ." unless /\A\d{1,15}\z/.match?(revision)
       fingerprint = Digest::SHA256.hexdigest([operation, raw, revision].join("\0"))
