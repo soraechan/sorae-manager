@@ -1094,3 +1094,27 @@
  .sm430-picker .sm-toolbar {flex-wrap:wrap;}
  .sm430-picker .sm-toolbar input {width:100%;}
 }
+
+/* 0.4.31: compact operations, independent lock scopes */
+/* Inline preview is public-only visually; the server already applies public serialization. */
+.sm-shell:has(.sorae-giai-dau[data-inline=true][data-preview=true]) {
+  > .sm-header,.sm-overview-v046,.sm-nav-v046 {display:none!important}
+}
+.sm-shell {
+  .sm431-map-heading {display:flex;align-items:center;flex-wrap:wrap;gap:.35rem}
+  .sm431-map-heading h2 {flex:1 1 auto;margin:0;font-size:1.1rem}
+  .sm431-map-heading .btn {min-height:36px;padding:.35rem .55rem}
+  .sm431-map-actions {display:flex;gap:.3rem;flex-wrap:wrap;margin:.35rem 0}
+  .sm431-map-actions .btn {flex:1 1 auto;min-height:36px;padding:.35rem .5rem;font-size:.85rem;white-space:normal}
+  .sm0428-seat-tabs.sm431-status {display:flex;flex-wrap:wrap;gap:.3rem;margin:.4rem 0}
+  .sm431-status button {display:inline-flex;align-items:center;justify-content:center;gap:.35rem;min-height:34px;padding:.25rem .45rem;font-size:.85rem;white-space:nowrap}
+  .sm431-status button strong {font-size:.95rem}
+  .sm431-range {display:flex;flex-wrap:wrap;align-items:center;gap:.3rem;margin:.4rem 0;font-size:.85rem}
+  .sm431-range .btn {min-height:34px;padding:.25rem .55rem}
+  .sm431-range .btn[aria-pressed=true] {background:var(--tertiary);color:var(--secondary)}
+}
+.sm-shell .sm431-program-options {display:flex;flex-wrap:wrap;gap:.35rem;width:100%;margin:.2rem 0}
+.sm-shell .sm431-program-options .btn {flex:1 1 110px;min-height:40px;white-space:normal;border:1px solid var(--primary-low)}
+.sm-shell .sm431-program-options .btn[aria-pressed=true] {background:#71561F;color:#fff;border-color:#D5AD57}
+.sm-shell .sm431-program-options .btn:first-child[aria-pressed=true] {background:#186C4C;border-color:#4CB186}
+.sm-shell .sm431-active-event {flex-basis:100%;font-size:.9rem;color:var(--primary)}

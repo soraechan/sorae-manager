@@ -146,13 +146,17 @@ module ::SoraeManager
 
     def save_seat_locks
       check!(ModulePolicy.owner?(@p,@actor), "Chỉ chủ hồ được khóa ô.")
+      single = @data["unlock"] == true
+      seat = @data["seat"]
+      check!(!single || (seat.is_a?(Integer) && seat.between?(1,@p.seat_count)), "Ô không hợp lệ.")
       seats = @data["seats"]
-      check!(seats.is_a?(Array) && seats.all? { |n| n.is_a?(Integer) && n.between?(1,@p.seat_count) } && seats.uniq == seats, "Danh sách ô không hợp lệ.")
+      check!(single || (seats.is_a?(Array) && seats.all? { |n| n.is_a?(Integer) && n.between?(1,@p.seat_count) } && seats.uniq == seats), "Danh sách ô không hợp lệ.")
       event_id = optional_id("tournament_id")
       if event_id
         t = TournamentBridge.event_scope(@p).where(manager_managed:true,deleted_at:nil).find(event_id)
         return t.with_lock do
           check!(t.live? && t.competition? && %w[open running].include?(t.status), "Giải không cho đổi ô khóa.")
+          seats = Array(t.excluded_seats) - [seat] if single
           check!(seats.all? { |n| n <= t.capacity } && seats.size < t.capacity, "Số ô không hợp lệ.")
           added = seats - Array(t.excluded_seats)
           check!(!t.seat_assignments.booked.where(seat:added).exists? && !t.seat_events.where(seat:added).exists? && !t.weighings.where(seat:added).exists? && !t.entries.where(seat:added).exists?, "Ô đã có dữ liệu thi đấu.")
@@ -164,6 +168,7 @@ module ::SoraeManager
         end
       end
       before = Array(@p.module_settings["locked_seats"])
+      seats = before - [seat] if single
       added = seats-before
       check!(!@p.visits.where(status:"open",seat:added).exists? && !@p.bookings.where(status:"reserved",seat:added).exists?, "Ô đang có khách hoặc đặt trước.")
       @p.update!(module_settings:@p.module_settings.merge("locked_seats"=>seats.sort))

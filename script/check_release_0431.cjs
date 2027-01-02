@@ -1,0 +1,17 @@
+const assert=require("node:assert/strict"),fs=require("node:fs");
+const source=fs.readFileSync(__dirname+"/../assets/javascripts/discourse/components/sorae-manager.gjs","utf8");
+const range=source.slice(source.indexOf("const normalizeShortDay"),source.indexOf("const localTime="));
+const {resolveShortDay,shortDay,normalizeShortDay}=new Function(range+";return {resolveShortDay,shortDay,normalizeShortDay}")();
+assert.equal(resolveShortDay("01/01","2026-12-31"),"2027-01-01");
+assert.equal(resolveShortDay("31/12","2027-01-01"),"2026-12-31");
+assert.equal(resolveShortDay("29/02","2027-02-01"),null);
+assert.equal(resolveShortDay("29/02","2028-02-01"),"2028-02-29");
+assert.equal(resolveShortDay("31/04","2027-04-01"),null);
+assert.equal(shortDay("2027-01-02"),"02/01");
+assert.equal(normalizeShortDay("0201"),"02/01");
+const getter=n=>source.split("\n").find(s=>s.startsWith("  get "+n+"("));
+const C=new Function("return class{"+["runningReceiveEvents","receiveDefaultEvent","unifiedEventChoices","unifiedEventVisible","selectedEventExcluded","selectedPondLocked"].map(getter).join("\n")+"}")();
+const c=new C();c.eventOpen=()=>true;c.liveEvents=[{mode:"live",status:"running",id:1,title:"Giải 1"},{mode:"live",status:"open",id:2,title:"Giải 2"}];c.eventChoices=[{value:"1"},{value:"2"}];assert.equal(c.receiveDefaultEvent,"1");assert.equal(c.unifiedEventChoices.length,2);c.liveEvents[1].status="running";assert.equal(c.receiveDefaultEvent,"");c.liveEvents[0].status="finished";assert.equal(c.receiveDefaultEvent,"2");c.liveEvents[1].status="finished";assert.equal(c.receiveDefaultEvent,"");assert.equal(c.unifiedEventVisible,false);
+c.canUnified=true;c.selected=17;c.data={locked_seats:[17,18]};c.rankEvent={status:"running",excluded_seats:[16,17]};assert(c.selectedPondLocked&&c.selectedEventExcluded);
+const rb=fs.readFileSync(__dirname+"/../lib/sorae_manager/operations.rb","utf8");assert(rb.includes("Array(t.excluded_seats) - [seat] if single"));assert(rb.includes("before - [seat] if single"));assert(!source.includes('placeholder="Tìm số ô"'));
+console.log("PASS 0431: date year boundaries, leap years, input normalization, event defaults, dual lock scope, compact map.");
