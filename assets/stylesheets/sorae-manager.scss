@@ -1064,3 +1064,33 @@
     .sm0428-drawer-close {display:inline-flex}
   }
 }
+
+/* Unified pond operation */
+.sm-seat.sm-locked,.sm0428-seat-tabs .sm-locked { background:#445361;color:#fff; }
+.sm-seat.sm-event-seat { border-color:#c8a14f; }
+.sm0428-seat-tabs .sm-event {background:#775d2b;color:#fff;}
+.sm430-rank-bar,.sm430-chips {display:flex;gap:.4rem;flex-wrap:wrap;margin:.6rem 0;}
+.sm430-rank-bar [aria-pressed=true] {background:#176da7;color:#fff;}
+.sm430-rank-bar .btn,.sm430-chips .btn {white-space:nowrap;flex-shrink:0;}
+.sm430-picker .sm430-picker-grid {display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:.35rem;max-height:none;}
+.sm430-picker-grid .sm-seat {min-width:0;min-height:44px;white-space:nowrap;overflow-wrap:normal;}
+.sm430-picker-grid .sm-seat strong,.sm0428-seats .sm-seat strong {white-space:nowrap;word-break:normal;overflow-wrap:normal;}
+.sm430-picker-grid .sm-bulk-selected {background:#176da7;color:white;outline:1px solid #78b8e8;}
+.sm430-picker-grid button:disabled {opacity:.45;}
+.sm430-picker label,.sm430-inputs label {display:flex;flex-direction:column;min-width:0;}
+.sm430-inputs {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem;}
+.sm430-inputs input,.sm430-inputs select,.sm430-picker select {width:100%;min-width:0;box-sizing:border-box;}
+.sm430-inputs strong {display:block;}
+.sm430-inline-event {min-width:0;max-width:100%;margin-bottom:1rem;scroll-margin-top:100px;}
+.sm430-result {display:flex;width:100%;align-items:center;gap:.6rem;justify-content:space-between;margin:.25rem 0;text-align:left;white-space:normal;}
+.sm430-result span {flex:1;min-width:0;overflow-wrap:anywhere;}
+.sm430-result b {white-space:nowrap;}
+.sm430-picker {max-height:90dvh;overflow:auto;}
+@media(max-width:760px){
+ .sm430-picker .sm430-picker-grid {grid-template-columns:repeat(5,minmax(0,1fr));}
+ .sm430-rank-bar {flex-wrap:nowrap;overflow-x:auto;max-width:100%;padding-bottom:.3rem;}
+ .sm430-inputs {grid-template-columns:repeat(2,minmax(0,1fr));}
+ .sm430-inputs input,.sm430-inputs select {font-size:16px;}
+ .sm430-picker .sm-toolbar {flex-wrap:wrap;}
+ .sm430-picker .sm-toolbar input {width:100%;}
+}

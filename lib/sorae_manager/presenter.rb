@@ -246,7 +246,7 @@ module ::SoraeManager
         full_integration_available: TournamentBridge.full_supported?,
         bookings: @p.bookings.where(status: "reserved").where("ends_at IS NULL OR tournament_id IS NOT NULL").order(:seat).map { |r| BusinessReport.booking_row(r) },
         calendar_bookings: @p.bookings.where(status: "reserved").where.not(ends_at: nil).order(:arrival_at,:id).limit(1000).map { |r| BusinessReport.booking_row(r) },
-        protected_seats: protected_seats, protected_seat_events: protected_seat_events,
+        protected_seats: protected_seats, protected_seat_events: protected_seat_events, locked_seats: Array(@p.module_settings["locked_seats"]),
         booking_total: @p.bookings.where(status: "reserved").count,
         fish_types: @p.fish_types.order(:name,:id).map { |r| r.slice(:id,:name,:buy_price,:wholesale_price,:retail_price,:buy_active,:stock_grams,:stock_cost,:catalog_active,:catalog_group) },
         fish_documents: @p.fish_documents.order(id: :desc).limit(100).map { |r| BusinessReport.fish_row(r) },

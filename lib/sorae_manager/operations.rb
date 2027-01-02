@@ -20,7 +20,7 @@ module ::SoraeManager
     MIXED_COMPETITION_BATCH = true
     MAX_MONEY = 100_000_000
     ACTIONS = %w[configure save_category save_product save_plan save_customer
-      book move_booking cancel_booking receive receive_competition_batch extend edit_session edit_guest add_service add_services void_line move record_catch edit_catch void_catch
+      book move_booking cancel_booking receive receive_competition_batch receive_seats_batch save_seat_locks extend edit_session edit_guest add_service add_services void_line move record_catch edit_catch void_catch
       checkout pay release link_tournament link_history cancel_visit add_expense void_expense save_program_finance add_income void_income
       rename_pond archive_pond restore_pond batch_release release_unpaid batch_pay close_day customer_debt_pay customer_debt_adjust
       save_fish_type fish_document fish_settlement book_calendar grant_visit_reward
@@ -140,7 +140,64 @@ module ::SoraeManager
       item(@p.visits.where(status: "open"), "visit_id")
     end
 
+    def globally_locked!(number)
+      check!(!Array(@p.module_settings["locked_seats"]).include?(number), "Ô #{number} đang khóa.")
+    end
+
+    def save_seat_locks
+      check!(ModulePolicy.owner?(@p,@actor), "Chỉ chủ hồ được khóa ô.")
+      seats = @data["seats"]
+      check!(seats.is_a?(Array) && seats.all? { |n| n.is_a?(Integer) && n.between?(1,@p.seat_count) } && seats.uniq == seats, "Danh sách ô không hợp lệ.")
+      event_id = optional_id("tournament_id")
+      if event_id
+        t = TournamentBridge.event_scope(@p).where(manager_managed:true,deleted_at:nil).find(event_id)
+        return t.with_lock do
+          check!(t.live? && t.competition? && %w[open running].include?(t.status), "Giải không cho đổi ô khóa.")
+          check!(seats.all? { |n| n <= t.capacity } && seats.size < t.capacity, "Số ô không hợp lệ.")
+          added = seats - Array(t.excluded_seats)
+          check!(!t.seat_assignments.booked.where(seat:added).exists? && !t.seat_events.where(seat:added).exists? && !t.weighings.where(seat:added).exists? && !t.entries.where(seat:added).exists?, "Ô đã có dữ liệu thi đấu.")
+          check!(!@p.bookings.where(tournament_id:t.id,status:"reserved",seat:added).exists?, "Ô đã có lịch giải.")
+          check!(t.entries.count <= t.capacity-seats.size && t.manual_count <= t.capacity-seats.size, "Không đủ ô thi đấu.")
+          before = t.excluded_seats
+          t.update!(excluded_seats:seats.sort)
+          {tournament_id:t.id,before:before,seats:seats.sort}
+        end
+      end
+      before = Array(@p.module_settings["locked_seats"])
+      added = seats-before
+      check!(!@p.visits.where(status:"open",seat:added).exists? && !@p.bookings.where(status:"reserved",seat:added).exists?, "Ô đang có khách hoặc đặt trước.")
+      @p.update!(module_settings:@p.module_settings.merge("locked_seats"=>seats.sort))
+      {before:before,seats:seats.sort}
+    end
+
+    # All selected seats succeed or roll back together under the profile transaction.
+    def receive_seats_batch
+      check!(ModulePolicy.owner?(@p,@actor), "Chỉ chủ hồ được nhận ô hàng loạt.")
+      seats = @data["seats"]
+      check!(seats.is_a?(Array) && seats.size.between?(1,@p.seat_count) && seats.all? { |n| n.is_a?(Integer) && n.between?(1,@p.seat_count) } && seats.uniq == seats, "Chọn các ô khác nhau.")
+      plan = item(@p.plans.where(active:true),"plan_id")
+      start = str("started_at",32,required:true)
+      event_id = optional_id("tournament_id")
+      task = lambda do
+        seats.sort.map do |n|
+          Operations.new(@p,@actor,{"seat"=>n,"plan_id"=>plan.id,"started_at"=>start,"tournament_id"=>event_id,"paid_now"=>false,"fee_mode"=>"base"}).execute!("receive")
+        end
+      end
+      results = if event_id
+        check!(TournamentBridge.supported? && ModulePolicy.on?(@p,"live"), "Liên kết giải chưa bật.")
+        event = TournamentBridge.event_scope(@p).where(manager_managed:true,deleted_at:nil).find(event_id)
+        event.with_lock do
+          check!(event.live? && %w[open running].include?(event.status), "Chương trình không nhận ô.")
+          task.call
+        end
+      else
+        task.call
+      end
+      {seats:seats,visits:results,tournament_id:event_id}
+    end
+
     def free_seat!(number, allow_booking: false)
+      globally_locked!(number)
       check!(!@p.visits.where(seat: number, status: "open").exists?, "Ô đã có khách.")
       check!(allow_booking || !@p.bookings.where(seat: number, status: "reserved", ends_at: nil).exists?, "Ô đã đặt trước.")
     end
@@ -151,7 +208,7 @@ module ::SoraeManager
         !@p.bookings.where(status: "reserved").where("seat > ?", count).exists?, "Không thể giảm số ô khi vẫn có khách hoặc đặt chỗ ở ô bị bỏ.")
       TournamentBridge.check_capacity!(@p, count)
       rename_pond if @data.key?("name") || @data.key?("address")
-      @p.update!(seat_count: count, warning_minutes: int("warning_minutes", 1, 180))
+      @p.update!(seat_count: count, warning_minutes: int("warning_minutes", 1, 180), module_settings: @p.module_settings.merge("locked_seats"=>Array(@p.module_settings["locked_seats"]).select { |n| n <= count }))
       { profile_id: @p.id }
     end
 
@@ -264,6 +321,7 @@ module ::SoraeManager
 
     def book_calendar
       n = seat
+      globally_locked!(n)
       arrival = local_time("arrival_at")
       plan = item(@p.plans.where(active: true),"plan_id")
       ending = @data["ends_at"].present? ? local_time("ends_at") : arrival + plan.minutes.minutes
@@ -284,6 +342,7 @@ module ::SoraeManager
     def move_booking
       r = item(@p.bookings.where(status: "reserved"), "booking_id")
       target = seat
+      globally_locked!(target)
       if r.ends_at
         calendar_conflict!(target,r.arrival_at,r.ends_at,except: r.id)
         check!(!@p.visits.where(seat: target,status: "open").where("started_at < ? AND ends_at > ?",r.ends_at,r.arrival_at).exists?,"Ô đang có ca câu trùng lịch.")

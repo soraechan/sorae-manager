@@ -10,6 +10,7 @@ export default {
     }
     // Discourse passes a lookup-only container to this initializer.
     // Share only the component class, never user data, without registering it in Ember.
+    globalThis[Symbol.for("vn.sorae.manager.unified")] = true;
     globalThis[Symbol.for("vn.sorae.component.sorae-manager-seat-shared")] = SoraeManager;
     withPluginApi("1.2.0", (api) => {
       const user = api.getCurrentUser();

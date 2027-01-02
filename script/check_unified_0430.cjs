@@ -1,0 +1,13 @@
+const assert=require("node:assert/strict"),fs=require("node:fs");
+const s=fs.readFileSync(__dirname+"/../assets/javascripts/discourse/components/sorae-manager.gjs","utf8");
+const extract=(name)=>s.split("\n").find(x=>x.startsWith("  get "+name+"("));
+const names=["lockPicker","unifiedSelectedEvent","unifiedBaseRows","unifiedRows","unifiedChips","unifiedHidden","unifiedGroups","seatStateTabs","filteredSeatRows"];
+const C=new Function("localTime","return class{"+names.map(extract).join("\n")+"}")(()=> "2027-01-02T13:30");
+const c=new C();c.liveEvents=[{id:5,capacity:130,excluded_seats:[6]}];c.activeEvents=c.liveEvents;c.data={locked_seats:[3],bookings:[{seat:4}],calendar_bookings:[{seat:5}]};c.profile={seat_count:130};
+c.seats=Array.from({length:130},(_,i)=>({number:i+1,state:i===0?"occupied":i===2?"locked":"free",visit:i===0?{ends_at:"x"}:null,eventLinked:i===0,time:""}));
+c.unifiedEvent="5";c.unifiedPicker="receive";c.unifiedRange=0;c.unifiedIds=[];assert.equal(c.unifiedRows.length,40);assert.deepEqual(c.unifiedBaseRows.filter(r=>r.blocked).map(r=>r.number),[1,3,4,5,6]);assert.equal(c.unifiedBaseRows.filter(r=>!r.blocked).length,125);
+c.unifiedRange=3;assert.equal(c.unifiedRows.length,10);c.unifiedIds=Array.from({length:100},(_,i)=>i+10);assert.equal(c.unifiedChips.length,10);assert.equal(c.unifiedHidden,90);c.unifiedExpanded=true;assert.equal(c.unifiedChips.length,100);
+c.unifiedPicker="lock";c.unifiedEvent="";c.unifiedIds=[3];assert.equal(c.unifiedBaseRows.find(x=>x.number===3).blocked,false);assert.equal(c.unifiedBaseRows.find(x=>x.number===4).blocked,true);
+c.seatFilter="all";c.seatGroup="all";c.rankResults=[];c.rankEvent=null;assert.equal(c.filteredSeatRows.length,130);assert.equal(c.seatStateTabs.find(t=>t.key==="locked").count,1);c.seatFilter="event";assert.equal(c.filteredSeatRows.length,1);
+const rb=fs.readFileSync(__dirname+"/../lib/sorae_manager/operations.rb","utf8");assert(rb.includes('Operations.new(@p,@actor,{"seat"=>n'));assert(rb.includes('"paid_now"=>false'));assert(rb.includes('globally_locked!(number)'));assert(rb.includes('event.with_lock do'));
+console.log("PASS 0430: 130 seats, 125 available; 100 selection chips, range 121–130, lock and event filters, shared command guards");

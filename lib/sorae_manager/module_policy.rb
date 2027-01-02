@@ -62,7 +62,7 @@ module ::SoraeManager
     }.freeze
     OWNER_ONLY = %w[configure rename_pond archive_pond restore_pond save_modules order_modules save_layout save_overview_mode save_dashboard delete_customer save_quick_visibility save_fish_catalog save_fish_group delete_fish_group order_fish_group delete_fish_catalog save_plan_group delete_plan_group delete_plan order_plan ring_stock delete_reward_rule save_member remove_member
       save_reward_rule inventory_type inventory_reconcile save_plan save_category save_product save_fish_type
-      link_tournament link_history save_program_finance receive_competition_batch].freeze
+      link_tournament link_history save_program_finance receive_competition_batch receive_seats_batch save_seat_locks].freeze
     STAFF_ACTIONS = %w[book book_calendar move_booking cancel_booking receive extend edit_session edit_guest add_service add_services
       void_line move record_catch void_catch checkout pay release cancel_visit add_expense void_expense add_income void_income
       batch_release release_unpaid batch_pay close_day customer_debt_pay customer_debt_adjust save_customer fish_document fish_settlement
