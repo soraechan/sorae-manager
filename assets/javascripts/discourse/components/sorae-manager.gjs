@@ -638,13 +638,13 @@ export default class SoraeManager extends Component {
   @action async closeCatch(){this.catchItem=null;await this.backgroundRefresh();}
 
 
+  @action async retryEmbedded(){if(this.busy)return;this.busy=true;this.error="";try{if(!/^\d+$/.test(this.pondId))throw new Error("Chưa xác định được hồ liên kết của giải.");const r=await ajax(this.path+".json");if(!this.isDestroying)this.update(r);}catch(e){if(!this.isDestroying)this.setError(e);}finally{if(!this.isDestroying)this.busy=false;}}
   constructor() {
     super(...arguments);
     this.ponds=this.args.model?.ponds||[];this.pondAdmin=this.args.model?.is_admin===true;
     if(this.embedded){
       this.pondId=String(this.args.pondId);this.programId=String(this.args.programId);this.selected=Number(this.args.seat);
-      this.busy=true;
-      ajax(this.path+".json").then(r=>{if(!this.isDestroying)this.update(r);}).catch(e=>this.setError(e)).finally(()=>{this.busy=false;});
+      this.retryEmbedded();
       this.timer=setInterval(()=>{this.now=Date.now()+this.clockOffset;},15000);
       this.syncTimer=setInterval(()=>this.backgroundRefresh(),10000);
       return;
@@ -935,7 +935,7 @@ export default class SoraeManager extends Component {
   @action dropLayout(r,e){e.preventDefault();const from=this.dragLayout;this.dragLayout=null;if(!from||this.settingsLocked||from.group!==r.group||from.id===r.id)return;const order=this.layoutRows.map(x=>x.id),i=order.indexOf(from.id),j=order.indexOf(r.id);if(i<0||j<0)return;order.splice(i,1);order.splice(j,0,from.id);this.extensionCommand("order_modules",{group:r.group,order});}
   canUseQuick(id){if(this.isOwner)return true;const p=this.extension.permissions||[];if(["report","weigh"].includes(id))return p.includes("record_catch")||p.includes("managed_catch");if(["buy","sell"].includes(id))return p.includes("fish_document");if(id==="history")return p.includes("full_read");if(["flip","ring"].includes(id))return p.includes("full_read")&&p.includes("managed_catch")&&p.includes("claim_reward");return p.includes(quickOp[id]);}
   get customQuick(){return ["0.4.6","0.4.7","0.4.8","0.4.9","0.4.9.1","0.4.10","0.4.11","0.4.12","0.4.13","0.4.14","0.4.15","0.4.16","0.4.17","0.4.19","0.4.20","0.4.21","0.4.22"].includes(this.extension.release)||(!this.embedded&&(this.extension.owner===false||Object.keys(quickModule).some(k=>!["flip","ring"].includes(k)&&!this.moduleOn(quickModule[k]))||this.showFlip||this.showRing||this.quickOrder.map(r=>r.id).join()!==Object.keys(quickLabels).join()));}
-  get quickActions(){return this.quickPreview.filter(r=>!["buy","sell",...(this.embedded?[]:["weigh"])].includes(r.id)&&this.canUseQuick(r.id)&&(!this.embedded||this.currentProgramVisit||!["flip","ring","reward"].includes(r.id))).map(r=>({...r,label:this.visit?.tournament_active&&r.id==="reward"?"Rung / quà ngoài giải":r.label,tone:"sm-btn-"+quickTone[r.id],disabled:this.locked||this.archived||(!this.isOwner&&this.visit?.tournament_active&&["flip","ring"].includes(r.id))||(!this.isOwner&&quickOp[r.id]&&!this.extension.permissions?.includes(quickOp[r.id]))||(r.id==="service"&&!this.orderReady)||(r.id==="extend"&&!this.receiveReady)||(r.id==="move"&&(!this.canMoveVisit||!this.moveChoices.length))||(r.id==="pay"&&!this.hasBalance)||(["report","weigh"].includes(r.id)&&!this.currentProgramVisit)}));}
+  get quickActions(){return this.quickPreview.filter(r=>!["buy","sell","weigh"].includes(r.id)&&this.canUseQuick(r.id)&&(!this.embedded||this.currentProgramVisit||!["flip","ring","reward"].includes(r.id))).map(r=>({...r,label:this.visit?.tournament_active&&r.id==="reward"?"Rung / quà ngoài giải":r.label,tone:"sm-btn-"+quickTone[r.id],disabled:this.locked||this.archived||(!this.isOwner&&this.visit?.tournament_active&&["flip","ring"].includes(r.id))||(!this.isOwner&&quickOp[r.id]&&!this.extension.permissions?.includes(quickOp[r.id]))||(r.id==="service"&&!this.orderReady)||(r.id==="extend"&&!this.receiveReady)||(r.id==="move"&&(!this.canMoveVisit||!this.moveChoices.length))||(r.id==="pay"&&!this.hasBalance)||(["report","weigh"].includes(r.id)&&!this.currentProgramVisit)}));}
   @action runQuick(id){if(id==="report"||id==="weigh")return this.openCatch();if(id==="history")return this.toggleHistory();if(id==="buy"||id==="sell")return this.openFish(id,true);if(id==="flip"||id==="ring"){if(this.visit?.tournament_active&&(!this.isOwner||!this.currentProgramVisit)){this.error="Chỉ chủ hồ ghi thưởng cá đã báo của giải hiện tại.";return;}return this.openForm("quick_reward",{kind:id});}this.openForm(quickOp[id]);}
   @action async extensionCommand(op,payload){if(this.settingsLocked)return;if(this.form&&!window.confirm("Bỏ nội dung đang nhập?"))return;this.reset();this.pending=makeRequest(op,payload,this.profile.revision,newKey());await this.sendPending();}
   @action toggleModule(r){if(this.settingsLocked)return;this.extensionCommand("save_modules",{module:r.key,enabled:!r.enabled});}
@@ -1748,7 +1748,7 @@ export default class SoraeManager extends Component {
                   <div class="sm-actions sm-icons">
                     {{#if this.customQuick}}{{#each this.quickActions key="id" as |q|}}<button type="button" class="btn {{q.tone}}" disabled={{q.disabled}} {{on "click" (fn this.runQuick q.id)}}><span aria-hidden="true">{{q.icon}}</span> {{q.label}}</button>{{/each}}{{else}}
                     <button type="button" class="btn sm-btn-blue" disabled={{if this.currentProgramVisit this.locked true}} {{on "click" this.openCatch}}>🐟 Báo cá</button>
-                    {{#if this.embedded}}<button type="button" class="btn sm-btn-blue" disabled={{if this.currentProgramVisit this.locked true}} {{on "click" this.openCatch}}>⚖ Cân cá</button>{{/if}}
+                    
                     <button type="button" class="btn sm-btn-amber" disabled={{unless this.orderReady true this.locked}} {{on "click" (fn this.openForm "add_services" null)}}>🛒 Dịch vụ</button>
                     <button type="button" class="btn sm-btn-purple" disabled={{unless this.receiveReady true this.locked}} {{on "click" (fn this.openForm "extend" null)}}>◷ Nối ca</button>
                     <button type="button" class="btn sm-btn-purple" disabled={{unless this.canMoveVisit true (unless this.moveChoices.length true this.locked)}} {{on "click" (fn this.openForm "move" null)}}>⇄ Đổi ô</button>
@@ -2069,7 +2069,7 @@ export default class SoraeManager extends Component {
           <section class="sm-panel"><h2>{{this.data.pond.name}}</h2><p>Hồ đã có trong Sorae. Kích hoạt quản lý hằng ngày để dùng bảng giá và dữ liệu riêng.</p><button type="button" class="btn btn-primary" disabled={{this.locked}} {{on "click" this.activate}}>Kích hoạt quản lý</button><button type="button" class="btn" disabled={{this.locked}} {{on "click" this.deleteEmptyPond}}>Xóa hồ trống</button></section>
         {{/if}}
       {{else}}
-        <section class="sm-panel"><h2>Chọn hồ câu</h2><p>Dùng hồ đã có từ SORAE TRỰC TIẾP hoặc tạo cơ sở mới. Mỗi hồ có dữ liệu quản lý độc lập.</p></section>
+        {{#if this.embedded}}<section class="sm-panel">{{#if this.busy}}<p role="status">Đang tải ô câu…</p>{{else}}<p>Không tải được dữ liệu hồ liên kết.</p><button type="button" class="btn" {{on "click" this.retryEmbedded}}>Thử lại</button>{{/if}}</section>{{else}}<section class="sm-panel"><h2>Chọn hồ câu</h2><p>Dùng hồ đã có từ SORAE TRỰC TIẾP hoặc tạo cơ sở mới. Mỗi hồ có dữ liệu quản lý độc lập.</p></section>{{/if}}
       {{/if}}
       {{#if this.giftConsoleEvent}}{{#if this.giftConsoleComponent}}<div class="sm-gift-console-overlay"><section class="sm-panel sm-gift-console-dialog" role="dialog" aria-modal="true" aria-label="Quản lý quà giải đấu"><div class="sm-title"><h2>🎁 Quản lý quà giải đấu</h2><button type="button" class="btn" {{on "click" this.closeGiftConsole}}>Đóng</button></div><this.giftConsoleComponent @programId={{this.giftConsoleEvent}} @pondId={{this.pondId}} @visitId={{this.giftConsoleVisit}} /></section></div>{{/if}}{{/if}}
       {{#if this.catchItem}}{{#if this.liveWeighComponent}}<this.liveWeighComponent @item={{this.catchItem}} @managerPondId={{this.pondId}} @initialSeat={{this.selected}} @onlyWeigh={{true}} @onWeighClose={{this.closeCatch}} />{{/if}}{{/if}}
